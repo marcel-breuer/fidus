@@ -10,6 +10,13 @@
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": false,
       "version-file": "version.txt",
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "backend/pyproject.toml",
+          "jsonpath": "$.project.version"
+        }
+      ],
       "pull-request-title-pattern": "chore: release ${version}"
     }
   },
