@@ -1852,6 +1852,40 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** TaskFeedOut */
+        TaskFeedOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Deleted At */
+            deleted_at?: string | null;
+            /** Done At */
+            done_at: string | null;
+            /** Due At */
+            due_at: string | null;
+            /** Id */
+            id: string;
+            /** Notes */
+            notes: string | null;
+            /** Remind At */
+            remind_at: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** TaskFeedPage */
+        TaskFeedPage: {
+            /** Items */
+            items: components["schemas"]["TaskFeedOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** TaskOut */
         TaskOut: {
             /**
@@ -1876,13 +1910,6 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
-        };
-        /** TaskPage */
-        TaskPage: {
-            /** Items */
-            items: components["schemas"]["TaskOut"][];
-            /** Next Cursor */
-            next_cursor: string | null;
         };
         /** TaskUpdate */
         TaskUpdate: {
@@ -4178,6 +4205,7 @@ export interface operations {
             query?: {
                 status?: "open" | "done" | "all";
                 due_before?: string | null;
+                updated_since?: string | null;
                 cursor?: string | null;
                 limit?: number;
             };
@@ -4193,7 +4221,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TaskPage"];
+                    "application/json": components["schemas"]["TaskFeedPage"];
                 };
             };
             /** @description Validation Error */

@@ -52,3 +52,23 @@ async def test_task_service_completion_reopen_and_reminder_change(client) -> Non
         assert (await reopen_task(session, user, task_id)).done_at is None
         rows = await session.scalars(select(Task).where(Task.id == task_id))
         assert rows.one().deleted_at is None
+
+
+async def test_task_mutations_bump_updated_at(client) -> None:
+    owner = await _user(client, "task-updated-at@example.com")
+    created_at = datetime(2026, 11, 23, 12, tzinfo=UTC)
+    update_at = created_at + timedelta(minutes=1)
+    complete_at = update_at + timedelta(minutes=1)
+    reopen_at = complete_at + timedelta(minutes=1)
+    delete_at = reopen_at + timedelta(minutes=1)
+    async with get_sessionmaker()() as session, session.begin():
+        await set_user_context(session, owner.id)
+        task = await create_task(session, owner, "Timestamped", now=created_at)
+        task_id = task.id
+        assert (await update_task(session, owner, task_id, {"title": "Updated"}, now=update_at)).updated_at == update_at
+        assert (await complete_task(session, owner, task_id, now=complete_at)).updated_at == complete_at
+        assert (await reopen_task(session, owner, task_id, now=reopen_at)).updated_at == reopen_at
+        assert await delete_task(session, owner, task_id, now=delete_at)
+        deleted = await session.scalar(select(Task).where(Task.id == task_id))
+        assert deleted is not None
+        assert deleted.updated_at == delete_at
