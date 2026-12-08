@@ -73,7 +73,7 @@ Stage 1 (`Refs #19`) implements the user-facing file tree, local volume storage,
 - Admins can enable or disable registered modules for the instance
 - Admins search and cursor-paginate users, deactivate and reactivate them, and change roles from `/admin`; they cannot deactivate or demote themselves, and the last active admin is protected
 - Admins view cursor-paginated instance audit metadata from `/admin`; audit rows remain owner-scoped in RLS and the view is exposed only through reviewed admin-checked database functions
-- Admins view per-user usage totals for a selected 7, 30 or 90 day period; the reviewed database function returns only email and aggregated counters, with cursor pagination
+- Admins view per-user usage totals for a selected 7, 30 or 90 day period, measured by UTC dates; the reviewed database function returns only email and aggregated counters, with opaque base64url email cursors
 - Admins change the registration mode (open, invite-only, closed) at runtime; it overrides `REGISTRATION_MODE`, which stays the default
 - Administrative actions are recorded in the audit log
 

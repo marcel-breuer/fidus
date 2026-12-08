@@ -2893,7 +2893,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "maxLength": 254,
+                  "maxLength": 512,
                   "type": "string"
                 },
                 {

@@ -34,7 +34,8 @@ def upgrade() -> None:
             FROM public.users AS u
             LEFT JOIN public.usage_records AS r
               ON r.user_id = u.id
-             AND r.day BETWEEN current_date - (LEAST(GREATEST(p_days, 1), 90) - 1) AND current_date
+             AND r.day BETWEEN (now() AT TIME ZONE 'UTC')::date - (LEAST(GREATEST(p_days, 1), 90) - 1)
+                            AND (now() AT TIME ZONE 'UTC')::date
             WHERE EXISTS (
                 SELECT 1 FROM public.users AS admin
                 WHERE admin.id = current_setting('app.user_id', true)

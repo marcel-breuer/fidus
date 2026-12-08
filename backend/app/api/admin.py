@@ -156,12 +156,16 @@ async def get_admin_audit(
 @router.get("/usage", response_model=AdminUsagePage)
 async def get_admin_usage(
     days: int = Query(default=usage.DEFAULT_DAYS, ge=1, le=usage.MAX_DAYS),
-    cursor: str | None = Query(default=None, max_length=254),
+    cursor: str | None = Query(default=None, max_length=512),
     admin: User = Depends(current_admin),
     session: AsyncSession = Depends(get_user_scoped_session),
 ) -> AdminUsagePage:
-    rows = await usage.admin_summary(session, admin, days=days, after_email=cursor, limit=101)
-    next_cursor = rows[100]["email"] if len(rows) > 100 else None
+    try:
+        after_email = pagination.decode_value_cursor(cursor, max_length=254)
+    except pagination.InvalidCursor as exc:
+        raise HTTPException(status_code=400, detail="INVALID_CURSOR") from exc
+    rows = await usage.admin_summary(session, admin, days=days, after_email=after_email, limit=101)
+    next_cursor = pagination.encode_value_cursor(rows[100]["email"]) if len(rows) > 100 else None
     return AdminUsagePage(
         items=[AdminUsageOut(**row) for row in rows[:100]], next_cursor=next_cursor
     )

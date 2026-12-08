@@ -22,6 +22,23 @@ def encode_cursor(created_at: datetime, item_id: str) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
+def encode_value_cursor(value: str) -> str:
+    return base64.urlsafe_b64encode(value.encode()).decode().rstrip("=")
+
+
+def decode_value_cursor(value: str | None, *, max_length: int) -> str | None:
+    if value is None:
+        return None
+    try:
+        raw = base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+        decoded = raw.decode()
+        if not decoded or len(decoded) > max_length or "@" not in decoded:
+            raise ValueError
+        return decoded
+    except (ValueError, UnicodeDecodeError, binascii.Error) as exc:
+        raise InvalidCursor from exc
+
+
 def decode_cursor(value: str | None) -> Cursor | None:
     if value is None:
         return None

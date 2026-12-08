@@ -1,10 +1,11 @@
-from datetime import date, timedelta
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from sqlalchemy import text
 
+from app.db.models import User
 from app.db.session import user_session
-from app.services import usage
+from app.services import pagination, usage
 from tests.helpers import PASSWORD, register
 
 
@@ -23,7 +24,7 @@ async def test_admin_usage_aggregates_only_requested_days_and_paginates(
     await register(client, "zero@example.com")
     await _login(client, "admin@example.com")
 
-    today = date.today()
+    today = datetime.now(UTC).date()
     async with user_session(admin.json()["id"]) as session:
         await usage.add(session, admin.json()["id"], {usage.CHAT_REQUESTS: 2}, today)
     async with user_session(member.json()["id"]) as session:
@@ -56,7 +57,8 @@ async def test_admin_usage_aggregates_only_requested_days_and_paginates(
     assert first.json()["next_cursor"] is None
 
     second = await client.get(
-        "/api/v1/admin/usage", params={"days": 7, "cursor": "admin@example.com"}
+        "/api/v1/admin/usage",
+        params={"days": 7, "cursor": pagination.encode_value_cursor("admin@example.com")},
     )
     assert second.json()["items"][0] == {
         "email": "member@example.com",
@@ -97,6 +99,70 @@ async def test_admin_usage_days_are_bounded(client: httpx.AsyncClient) -> None:
     await _login(client, "admin@example.com")
     assert (await client.get("/api/v1/admin/usage", params={"days": 0})).status_code == 422
     assert (await client.get("/api/v1/admin/usage", params={"days": 91})).status_code == 422
+
+
+async def test_admin_usage_rejects_invalid_cursor(client: httpx.AsyncClient) -> None:
+    await register(client, "admin@example.com")
+    await _login(client, "admin@example.com")
+    response = await client.get("/api/v1/admin/usage", params={"cursor": "invalid"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "INVALID_CURSOR"
+
+
+async def test_admin_usage_returns_opaque_next_cursor(client: httpx.AsyncClient, monkeypatch) -> None:
+    await register(client, "admin@example.com")
+    await _login(client, "admin@example.com")
+    received_cursors = []
+
+    async def summaries(session, admin_user, *, days, after_email, limit):
+        received_cursors.append(after_email)
+        return [] if after_email else [
+            {
+                "email": f"user{index:03}@example.com",
+                "chat_requests": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "transcription_seconds": 0,
+                "embedding_chunks": 0,
+                "mcp_calls": 0,
+            }
+            for index in range(101)
+        ]
+
+    monkeypatch.setattr(usage, "admin_summary", summaries)
+    response = await client.get("/api/v1/admin/usage")
+    cursor = response.json()["next_cursor"]
+    assert response.status_code == 200
+    assert cursor == pagination.encode_value_cursor("user100@example.com")
+    assert "user100@example.com" not in cursor
+    long_email = "a@" + "x" * 252
+    response = await client.get(
+        "/api/v1/admin/usage", params={"cursor": pagination.encode_value_cursor(long_email)}
+    )
+    assert response.status_code == 200
+    assert received_cursors == [None, long_email]
+
+
+async def test_admin_usage_uses_utc_day_in_non_utc_session(client: httpx.AsyncClient) -> None:
+    admin = await register(client, "admin@example.com")
+    async with user_session(admin.json()["id"]) as session:
+        await session.execute(text("""
+            SELECT set_config(
+                'TimeZone',
+                CASE WHEN EXTRACT(HOUR FROM now() AT TIME ZONE 'UTC') >= 10
+                    THEN 'Pacific/Kiritimati' ELSE 'Pacific/Pago_Pago' END,
+                true
+            )
+        """))
+        today = await session.scalar(text("SELECT (now() AT TIME ZONE 'UTC')::date"))
+        await usage.add(session, admin.json()["id"], {usage.CHAT_REQUESTS: 7}, today)
+        admin_user = await session.get(User, admin.json()["id"])
+        assert admin_user is not None
+        rows = await usage.admin_summary(
+            session, admin_user, days=1,
+            after_email=None, limit=101,
+        )
+    assert rows[0]["chat_requests"] == 7
 
 
 async def test_admin_usage_function_returns_no_rows_without_admin_context(owner_engine) -> None:
