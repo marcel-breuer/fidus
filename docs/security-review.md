@@ -10,15 +10,13 @@ Scope: the whole repository at the hardening step for the first release (issue #
 | 2 | No password policy (fastapi-users accepts any password) | medium | fixed: 12 to 256 characters |
 | 3 | No Content-Security-Policy on the web UI | medium | fixed in `svelte.config.js` (not checked in a browser, see below) |
 | 4 | No `Permissions-Policy`, no cross-origin opener policy | low | fixed |
-| 5 | SvelteKit advisories (open redirect via enhanced forms, XSS via cache-control in prerendered pages, form-data DoS) in 2.x; fix only in 3.x | high (see note) | open, issue #66 |
-| 6 | No per-user rate limit on chat, uploads and transcription | medium | open, issue #67 |
+| 5 | SvelteKit advisories (open redirect via enhanced forms, XSS via cache-control in prerendered pages, form-data DoS) | high | fixed by the SvelteKit 3 upgrade, issue #66 |
+| 6 | No per-user rate limit on chat, uploads and transcription | medium | fixed, issue #67 |
 | 7 | SECURITY DEFINER functions for invitations were not named in the architecture document | info | documented below |
 | 8 | Registration reveals whether an e-mail address exists (`REGISTER_USER_ALREADY_EXISTS`) | low | accepted, rate limited |
 | 9 | Swagger UI at `/api/docs` is public and loads its assets from a CDN | low | accepted, documented |
 | 10 | Redis has no password and `config.py` carries development default secrets | low | accepted, documented |
-| 11 | Dev tooling advisories (vitest, tinypool, @vitest/mocker) | low | open, in issue #66 |
-
-Note on 5: `npm audit --omit=dev` reports nothing because SvelteKit is declared as a dev dependency, but its runtime is bundled into the production build, so the advisories apply to the frontend container. Exposure is limited: the app uses no prerendered pages and no form actions with `use:enhance` (it talks to the API through a typed fetch client), which are the affected features, and the Node server sits behind the gateway with a 100 MB body limit. The major upgrade was not done here because the task forbids unrequested major upgrades.
+| 11 | Dev tooling advisories (vitest, tinypool, @vitest/mocker) | low | fixed by the Vitest 5 upgrade, issue #66 |
 
 ## Product boundaries
 
@@ -85,12 +83,14 @@ HSTS is intentionally left to the TLS terminator, because the gateway only sees 
 | --- | --- | --- |
 | Login, registration | `AUTH_RATE_LIMIT_ATTEMPTS` per window per client IP and per hashed account identifier | Redis fixed window, fails open when Redis is down (logged) |
 | MCP | `MCP_RATE_LIMIT_REQUESTS` per token per window, failed tokens per client address | same behavior |
-| Chat, uploads, transcription, search | none | finding 6, issue #67; usage counters now make consumption visible but do not limit it |
+| Chat turns and message speech | `CHAT_RATE_LIMIT_REQUESTS` per user per window | Redis fixed window; fails open when Redis is down (logged) |
+| File and chat-attachment uploads | `FILE_UPLOAD_RATE_LIMIT_REQUESTS` per user per window | same behavior |
+| Audio memo uploads and chat dictation | `TRANSCRIPTION_RATE_LIMIT_REQUESTS` per user per window | same behavior |
 
 ## Dependencies
 
 - Backend: `pip-audit --require-hashes -r backend/requirements.lock` on 2026-11-23: no known vulnerabilities.
-- Frontend: `npm audit` reports six advisories (SvelteKit 2.70.4, cookie, vitest, @vitest/mocker, tinypool, adapter-node). All need major upgrades (SvelteKit 3, adapter-node 6, vitest 5). No lockfile or dependency was changed in this step; tracked in issue #66.
+- Frontend: the advisories tracked in issue #66 were addressed by upgrading to SvelteKit 3.4.0, adapter-node 6.0.5 and Vitest 5.1.1; the lockfile also resolves `cookie` to 2.0.2.
 - Images: `nginxinc/nginx-unprivileged`, `pgvector/pgvector:pg17`, `redis:7-alpine` are pinned by tag, not digest. Containers drop all capabilities, set `no-new-privileges`, and backend, frontend and gateway run as non-root; only the gateway publishes a port, `internal` has no outbound route.
 
 ## Accepted risks and notes
