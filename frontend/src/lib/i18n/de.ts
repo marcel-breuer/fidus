@@ -46,7 +46,7 @@ export const de: Record<MessageKey, string> = {
 	'chat.confirmDelete': '„{title}“ löschen? Dieses Gespräch und seine Nachrichten werden entfernt.',
 	'chat.retry': 'Letzte Nachricht erneut versuchen',
 	'chat.error': 'Die Antwort konnte nicht fertiggestellt werden. Du kannst es erneut versuchen.',
-	'chat.quotaExceeded': 'Dein monatliches Nutzungslimit ist erreicht. Es wird am Anfang des nächsten Monats zurückgesetzt.',
+	'common.quotaExceeded': 'Dein monatliches Nutzungslimit ist erreicht. Es wird am Anfang des nächsten Monats zurückgesetzt.',
 	'chat.user': 'Du',
 	'chat.assistant': 'Assistent',
 	'chat.relativeNow': 'Gerade eben',

@@ -44,7 +44,7 @@ export const en = {
 	'chat.confirmDelete': 'Delete “{title}”? This conversation and its messages will be removed.',
 	'chat.retry': 'Retry last message',
 	'chat.error': 'The response could not be completed. You can try again.',
-	'chat.quotaExceeded': 'Your monthly usage limit has been reached. It resets at the start of next month.',
+	'common.quotaExceeded': 'Your monthly usage limit has been reached. It resets at the start of next month.',
 	'chat.user': 'You',
 	'chat.assistant': 'Assistant',
 	'chat.relativeNow': 'Just now',

@@ -268,7 +268,7 @@
 		} catch (error) {
 			if (!(error instanceof DOMException && error.name === 'AbortError')) {
 				failed = true;
-			if (error instanceof ChatRequestError && error.code === 'QUOTA_EXCEEDED') failedMessage = t('chat.quotaExceeded');
+			if (error instanceof ChatRequestError && error.code === 'QUOTA_EXCEEDED') failedMessage = t('common.quotaExceeded');
 			else if (error instanceof Error && error.message.includes('429')) failedMessage = t('common.rateLimited');
 			}
 		} finally {
@@ -403,7 +403,7 @@
 		} catch (error) {
 			if (error instanceof ChatRequestError && error.code === 'QUOTA_EXCEEDED') {
 				failed = true;
-				failedMessage = t('chat.quotaExceeded');
+				failedMessage = t('common.quotaExceeded');
 			} else actionFailed = true;
 		}
 		finally { busyId = ''; streaming = false; controller = null; }
@@ -547,7 +547,7 @@
 			<Label class="sr-only" for="chat-composer">{t('chat.composer')}</Label>
 			<Textarea id="chat-composer" bind:ref={composer} bind:value={draft} class="field-sizing-fixed min-h-0 resize-y" rows={3} maxlength={MAX_CHAT_MESSAGE_LENGTH} placeholder={t('chat.placeholder')} disabled={streaming} onkeydown={composerKeydown} oninput={composerInput} />
 			{#if transcriptShortened}<p class="m-0 text-muted-foreground" role="status">{t('chat.transcriptShortened')}</p>{/if}
-			{#if dictationError}{@render failure(t(dictationQuotaExceeded ? 'chat.quotaExceeded' : 'chat.dictationError'))}{/if}
+			{#if dictationError}{@render failure(t(dictationQuotaExceeded ? 'common.quotaExceeded' : 'chat.dictationError'))}{/if}
 			<Label for="chat-attachments">{t('chat.attachments')}</Label>
 			<Input id="chat-attachments" type="file" accept=".pdf,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" multiple disabled={streaming} onchange={(event) => {
 				const selected = Array.from(event.currentTarget.files ?? []);
