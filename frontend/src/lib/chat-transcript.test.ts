@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT_MESSAGE_LENGTH, storeTranscriptPrefill, takeTranscriptPrefill } from './chat-transcript';
+import { MAX_CHAT_MESSAGE_LENGTH, shouldShowTranscriptShortened, storeTranscriptPrefill, takeTranscriptPrefill } from './chat-transcript';
 
 function memoryStorage(): Storage {
 	const values = new Map<string, string>();
@@ -14,6 +14,11 @@ function memoryStorage(): Storage {
 }
 
 describe('chat transcript handoff', () => {
+	it('hides the shortened notice when its draft is cleared', () => {
+		expect(shouldShowTranscriptShortened('', true)).toBe(false);
+		expect(shouldShowTranscriptShortened('Transcript', true)).toBe(true);
+	});
+
 	it('prefills the complete transcript once', () => {
 		const storage = memoryStorage();
 		storeTranscriptPrefill(storage, 'Meeting notes');

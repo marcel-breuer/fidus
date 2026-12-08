@@ -2,6 +2,10 @@ export const MAX_CHAT_MESSAGE_LENGTH = 20_000;
 
 const TRANSCRIPT_PREFILL_KEY = 'chat-transcript-prefill';
 
+export function shouldShowTranscriptShortened(draft: string, shortened: boolean): boolean {
+	return shortened && draft.length > 0;
+}
+
 export function storeTranscriptPrefill(storage: Pick<Storage, 'setItem'>, transcript: string): void {
 	storage.setItem(TRANSCRIPT_PREFILL_KEY, transcript);
 }

@@ -18,7 +18,7 @@
 		type StreamEvent
 	} from '#lib/api/chat.ts';
 	import { pickRecorderFormat } from '#lib/api/audio.ts';
-	import { MAX_CHAT_MESSAGE_LENGTH, takeTranscriptPrefill } from '#lib/chat-transcript.ts';
+	import { MAX_CHAT_MESSAGE_LENGTH, shouldShowTranscriptShortened, takeTranscriptPrefill } from '#lib/chat-transcript.ts';
 	import { actionSummary, decideAction, fileSourceHref, listActions, parseSources, safeHref, type AgentAction } from '#lib/api/agent.ts';
 	import { renderMarkdown } from '#lib/markdown.ts';
 	import { getT } from '#lib/i18n/context.ts';
@@ -282,7 +282,10 @@
 	}
 
 	function composerInput(event: Event) {
-		if (!(event.currentTarget as HTMLTextAreaElement).value) transcriptShortened = false;
+		transcriptShortened = shouldShowTranscriptShortened(
+			(event.currentTarget as HTMLTextAreaElement).value,
+			transcriptShortened
+		);
 	}
 
 	function composerKeydown(event: KeyboardEvent) {
