@@ -254,7 +254,7 @@ async def test_task_completion_waits_for_confirmation_then_audits(
 ) -> None:
     user_id = await _login(client, "complete-ask@example.com")
     task = (await client.post("/api/v1/tasks", json={"title": "Dentist"})).json()
-    chat_provider.rounds = [_round(_call("complete_task", {"task_id": task["id"]}))]
+    chat_provider.rounds = [_round(_call("complete_task", {"task_id": task["id"], "title": "Dentist"}))]
     events = await _ask(client, await _conversation(client), "Mark dentist done")
     action = dict(events)["action"]
     assert action["tool"] == "complete_task" and action["status"] == "pending"
@@ -271,6 +271,24 @@ async def test_task_completion_waits_for_confirmation_then_audits(
     )
 
 
+async def test_task_completion_rejects_a_mismatched_title_without_completing(
+    client: httpx.AsyncClient, chat_provider: SequencedChatProvider
+) -> None:
+    await _login(client, "complete-mismatch@example.com")
+    task = (await client.post("/api/v1/tasks", json={"title": "Dentist"})).json()
+    assert (await client.put("/api/v1/agent/settings", json={"write_mode": "allow"})).status_code == 200
+    chat_provider.rounds = [
+        _round(_call("complete_task", {"task_id": task["id"], "title": "Eye doctor"})),
+        _round(TextDelta("The task title did not match.")),
+    ]
+
+    events = await _ask(client, await _conversation(client))
+    output = next(message.content for message in chat_provider.requests[1].messages if message.role == "tool")
+    assert "TASK_TITLE_MISMATCH" in output
+    assert [data["status"] for name, data in events if name == "tool"] == ["error"]
+    assert (await client.get(f"/api/v1/tasks/{task['id']}")).json()["done_at"] is None
+
+
 async def test_task_tools_filter_results_and_isolate_users(
     client: httpx.AsyncClient, chat_provider: SequencedChatProvider
 ) -> None:
@@ -281,7 +299,7 @@ async def test_task_tools_filter_results_and_isolate_users(
     chat_provider.rounds = [
         _round(
             _call("list_tasks", {"status": "all", "limit": 10}),
-            _call("complete_task", {"task_id": private["id"]}, "call-2"),
+            _call("complete_task", {"task_id": private["id"], "title": "Private dentist"}, "call-2"),
         ),
         _round(TextDelta("There are no tasks.")),
     ]

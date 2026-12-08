@@ -88,6 +88,7 @@ class ListTasksInput(BaseModel):
 
 class CompleteTaskInput(BaseModel):
     task_id: str = Field(min_length=1, max_length=26)
+    title: str = Field(min_length=1, max_length=500, description="Exact title returned by list_tasks")
 
 
 class CreateFileInput(BaseModel):
@@ -166,6 +167,11 @@ async def _list_tasks(ctx: ToolContext, args: ListTasksInput) -> ToolOutput:
 
 
 async def _complete_task(ctx: ToolContext, args: CompleteTaskInput) -> ToolOutput:
+    task = await tasks.get_task(ctx.session, ctx.user, args.task_id)
+    if task is None:
+        raise ToolError("TASK_NOT_FOUND")
+    if task.title != args.title:
+        raise ToolError("TASK_TITLE_MISMATCH")
     task = await tasks.complete_task(ctx.session, ctx.user, args.task_id)
     if task is None:
         raise ToolError("TASK_NOT_FOUND")
@@ -224,7 +230,7 @@ REGISTRY: dict[str, Tool] = {tool.name: tool for tool in (
         ListTasksInput, _list_tasks, module="tasks",
     ),
     Tool(
-        "complete_task", "Mark one of the user's tasks as done by task id.",
+        "complete_task", "Mark one of the user's tasks as done by task id and exact title from list_tasks.",
         CompleteTaskInput, _complete_task, write=True, module="tasks",
     ),
     Tool(

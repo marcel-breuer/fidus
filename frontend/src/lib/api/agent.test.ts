@@ -47,6 +47,7 @@ describe('actionSummary', () => {
 	it('shows the memory text or the task title', () => {
 		expect(actionSummary({ tool: 'remember', arguments: { content: 'Likes tea' } })).toBe('Likes tea');
 		expect(actionSummary({ tool: 'create_task', arguments: { title: 'Buy milk' } })).toBe('Buy milk');
+		expect(actionSummary({ tool: 'complete_task', arguments: { title: 'Dentist' } })).toBe('Dentist');
 		expect(actionSummary({ tool: 'create_task', arguments: {} })).toBe('');
 	});
 });
