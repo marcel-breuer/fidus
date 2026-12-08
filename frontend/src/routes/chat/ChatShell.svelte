@@ -236,6 +236,7 @@
 		activeTool = '';
 		lastSubmitted = text;
 		draft = '';
+		transcriptShortened = false;
 		streaming = true;
 		shouldFollow = true;
 		try {
@@ -278,6 +279,10 @@
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		void send();
+	}
+
+	function composerInput(event: Event) {
+		if (!(event.currentTarget as HTMLTextAreaElement).value) transcriptShortened = false;
 	}
 
 	function composerKeydown(event: KeyboardEvent) {
@@ -527,7 +532,7 @@
 			{#if toolFailed && !streaming}<p class="mx-1 mt-0 mb-1 text-[0.78rem] text-muted-foreground" role="status">{t('chat.toolError', { tool: toolLabel(toolFailed) })}</p>{/if}
 			{#if activeTool}<p class="mx-1 mt-0 mb-1 text-[0.78rem] text-muted-foreground" role="status">{t('chat.toolRunning', { tool: toolLabel(activeTool) })}</p>{/if}
 			<Label class="sr-only" for="chat-composer">{t('chat.composer')}</Label>
-			<Textarea id="chat-composer" bind:ref={composer} bind:value={draft} class="field-sizing-fixed min-h-0 resize-y" rows={3} maxlength={MAX_CHAT_MESSAGE_LENGTH} placeholder={t('chat.placeholder')} disabled={streaming} onkeydown={composerKeydown} />
+			<Textarea id="chat-composer" bind:ref={composer} bind:value={draft} class="field-sizing-fixed min-h-0 resize-y" rows={3} maxlength={MAX_CHAT_MESSAGE_LENGTH} placeholder={t('chat.placeholder')} disabled={streaming} onkeydown={composerKeydown} oninput={composerInput} />
 			{#if transcriptShortened}<p class="m-0 text-muted-foreground" role="status">{t('chat.transcriptShortened')}</p>{/if}
 			{#if dictationError}{@render failure(t('chat.dictationError'))}{/if}
 			<Label for="chat-attachments">{t('chat.attachments')}</Label>

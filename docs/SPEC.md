@@ -39,7 +39,7 @@ Implemented: Docker Compose stack, authentication with registration modes and si
 Chat Stage 3 (`Refs #18`) implements durable memories (view, add, edit, delete at `/chat/memories`; injected into chat context), conversation history search, web search through a provider interface, numbered citations for file passages, earlier messages and web results, and typed agent tools (`search_knowledge`, `search_conversations`, `web_search`, `remember`, `create_task`, `create_file`, `update_file`). Agent writes ask for confirmation in the chat by default; a per-user setting lets the assistant act without asking. Agent writes, rejected actions, and user memory edits/deletions are recorded in the user's audit log, viewable at `/chat/audit`. Attachments are stored privately, and approving or rejecting an action starts a follow-up assistant turn. Dropped stream recovery is unavailable because partial assistant output is not persisted.
 
 ### Audio
-- Browser recording (MediaRecorder) and file upload on the audio page; a ready memo can open a new chat with its transcript prefilled, shortened to the 20,000-character composer limit when needed
+- Browser recording (MediaRecorder) and file upload on the audio page; when chat is enabled, a ready memo can open a new chat with its transcript prefilled, shortened to the 20,000-character composer limit when needed
 - Audio upload as memo: transcribe, store transcript as a searchable document
 - Stale transcriptions are requeued after a configurable timeout; duplicate transcription jobs are ignored while a memo is already being processed
 - Long files: ffmpeg segmenting and asynchronous processing (transcription API limit: 25 MB per file; uploads up to 100 MB)
