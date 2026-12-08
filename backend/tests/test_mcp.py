@@ -369,6 +369,28 @@ async def test_ask_assistant_creates_conversation_returns_message_and_counts_usa
     assert counters[usage.MCP_CALLS] == 1
 
 
+async def test_ask_assistant_does_not_receive_a_protocol_session(
+    client: httpx.AsyncClient, chat_provider: FakeChatProvider, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from app.mcp.tools import TOOLS_BY_NAME
+
+    tool = TOOLS_BY_NAME["ask_assistant"]
+    handler = tool.handler
+
+    async def assert_no_session(ctx, args):
+        assert ctx.session is None
+        return await handler(ctx, args)
+
+    monkeypatch.setitem(TOOLS_BY_NAME, "ask_assistant", replace(tool, handler=assert_no_session))
+    _, token = await _signup(client, "mcp-ask-session@example.com", ["chat:use"])
+    chat_provider.replies = (TextDelta("No idle connection."), Completed(Usage(1, 1)))
+    result = (await call(client, token, "ask_assistant", {"message": "Hello"}))[
+        "result"]["structuredContent"]
+    assert result["text"] == "No idle connection."
+
+
 async def test_ask_assistant_existing_conversation_and_other_user_rejection(
     client: httpx.AsyncClient, chat_provider: FakeChatProvider
 ) -> None:
@@ -423,6 +445,8 @@ async def test_ask_assistant_scope_module_and_quota(
     quota = (await call(client, token, "ask_assistant", {"message": "Over quota"}))["result"]
     assert quota["isError"] is True and quota["content"][0]["text"] == "QUOTA_EXCEEDED"
     assert chat_provider.requests == []
+    async with user_session(user_id) as session:
+        assert (await session.scalars(select(Conversation).where(Conversation.user_id == user_id))).all() == []
 
 
 async def test_ask_assistant_uses_the_shared_chat_rate_limit(

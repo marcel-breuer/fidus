@@ -110,17 +110,24 @@ async def _tools_call(params: dict[str, Any], ctx: McpContext) -> dict[str, Any]
     except ValidationError as exc:
         raise JsonRpcError(INVALID_PARAMS, "INVALID_ARGUMENTS", _validation_data(exc)) from exc
     try:
-        async with ctx.open_session() as session:
-            if tool.module not in await enabled_module_keys(session):
-                raise JsonRpcError(MODULE_DISABLED, "MODULE_DISABLED", {"module": tool.module})
-            result = await tool.handler(
-                ToolContext(
-                    session=session, user=ctx.principal.user, embedder=ctx.embedder,
-                    storage=ctx.storage, token_id=ctx.principal.token_id,
-                    chat_provider=ctx.chat_provider, web_search=ctx.web_search,
-                    rate_limit_store=ctx.rate_limit_store,
-                ), parsed
+        def tool_context(session: AsyncSession | None) -> ToolContext:
+            return ToolContext(
+                session=session, user=ctx.principal.user, embedder=ctx.embedder,
+                storage=ctx.storage, token_id=ctx.principal.token_id,
+                chat_provider=ctx.chat_provider, web_search=ctx.web_search,
+                rate_limit_store=ctx.rate_limit_store,
             )
+
+        if tool.own_sessions:
+            async with ctx.open_session() as session:
+                if tool.module not in await enabled_module_keys(session):
+                    raise JsonRpcError(MODULE_DISABLED, "MODULE_DISABLED", {"module": tool.module})
+            result = await tool.handler(tool_context(None), parsed)
+        else:
+            async with ctx.open_session() as session:
+                if tool.module not in await enabled_module_keys(session):
+                    raise JsonRpcError(MODULE_DISABLED, "MODULE_DISABLED", {"module": tool.module})
+                result = await tool.handler(tool_context(session), parsed)
     except ToolError as exc:
         return {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
     return {

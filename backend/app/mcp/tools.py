@@ -18,6 +18,7 @@ from app.api.conversations import ConversationOut, SearchResult
 from app.api.files import CitationOut, TextFileOut
 from app.api.tasks import TaskOut
 from app.db.models import User
+from app.db.session import user_session
 from app.services import audit, chat, conversations, files, tasks, usage
 from app.services.retrieval import search_knowledge
 from app.storage.base import Storage, StorageTooLarge
@@ -29,7 +30,7 @@ class ToolError(Exception):
 
 @dataclass(frozen=True)
 class ToolContext:
-    session: AsyncSession
+    session: AsyncSession | None
     user: User
     embedder: EmbeddingProvider
     storage: Storage
@@ -106,6 +107,7 @@ class Tool:
     # REST operation that calls the same service; a contract test checks that it exists.
     rest_operation: tuple[str, str]
     read_only: bool = True
+    own_sessions: bool = False
 
     def descriptor(self) -> dict[str, Any]:
         return {
@@ -179,8 +181,6 @@ async def _search_conversations(ctx: ToolContext, args: SearchConversationsInput
 
 
 async def _ask_assistant(ctx: ToolContext, args: AskAssistantInput) -> dict[str, Any]:
-    from app.db.session import user_session
-
     try:
         await enforce_user_rate_limit_for(ctx.user, "chat", ctx.rate_limit_store)
     except HTTPException as exc:
@@ -196,6 +196,10 @@ async def _ask_assistant(ctx: ToolContext, args: AskAssistantInput) -> dict[str,
 
     conversation_id = args.conversation_id
     if conversation_id is None:
+        try:
+            await usage.enforce_user_quota(ctx.user.id, "tokens")
+        except usage.QuotaExceeded as exc:
+            raise ToolError("QUOTA_EXCEEDED") from exc
         async with user_session(ctx.user.id) as session:
             conversation_id = (await conversations.create_conversation(session, ctx.user)).id
 
@@ -307,6 +311,7 @@ TOOLS: tuple[Tool, ...] = (
         "ask_assistant", "Run one chat turn for the token owner.",
         "chat:use", "chat", AskAssistantInput, _ask_assistant,
         ("post", "/api/v1/conversations/{conversation_id}/messages/stream"), read_only=False,
+        own_sessions=True,
     ),
     Tool(
         "create_file", "Create a new text or Markdown file in the user's files.",
