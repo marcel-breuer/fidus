@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -7,7 +8,9 @@ from sqlalchemy import select
 
 from app.ai.fakes import KeywordEmbeddingProvider
 from app.config import get_settings
-from app.db.models import AuditLog, Document, Memo, Task, User
+from app.ai.fakes import FakeChatProvider
+from app.ai.providers import Completed, TextDelta, ToolCall, Usage
+from app.db.models import AgentAction, AuditLog, Conversation, Document, Memo, Message, Task, UsageRecord, User
 from app.db.session import system_session, user_session
 from app.main import create_app
 from app.mcp.protocol import SUPPORTED_PROTOCOL_VERSIONS
@@ -336,6 +339,156 @@ async def test_conversation_tools_match_rest(client: httpx.AsyncClient) -> None:
     rest = (await client.get("/api/v1/search/messages", params={"q": "sunflower"})).json()
     assert rest == found["results"]
     assert (await client.get("/api/v1/conversations")).json()["items"] == listed["items"]
+
+
+async def test_ask_assistant_creates_conversation_returns_message_and_counts_usage(
+    client: httpx.AsyncClient, chat_provider: FakeChatProvider
+) -> None:
+    from app.services import usage
+
+    user_id, token = await _signup(client, "mcp-ask-new@example.com", ["chat:use"])
+    chat_provider.replies = (TextDelta("A concise answer."), Completed(Usage(4, 2)))
+    result = (await call(client, token, "ask_assistant", {"message": "Hello"}))
+    assert result["result"]["isError"] is False
+    output = result["result"]["structuredContent"]
+    assert output["text"] == "A concise answer." and output["citations"] is None
+    assert output["pending_actions"] == []
+    async with user_session(user_id) as session:
+        conversation = await session.get(Conversation, output["conversation_id"])
+        rows = list((await session.scalars(
+            select(Message).where(Message.conversation_id == output["conversation_id"])
+        )).all())
+        counters = {row.metric: row.quantity for row in (await session.scalars(
+            select(UsageRecord).where(UsageRecord.user_id == user_id)
+        )).all()}
+    assert conversation is not None and conversation.user_id == user_id
+    assistant = next(row for row in rows if row.role == "assistant")
+    assert assistant.id == output["message_id"] and assistant.content == output["text"]
+    assert counters[usage.CHAT_REQUESTS] == 1
+    assert counters[usage.INPUT_TOKENS] == 4 and counters[usage.OUTPUT_TOKENS] == 2
+    assert counters[usage.MCP_CALLS] == 1
+
+
+async def test_ask_assistant_existing_conversation_and_other_user_rejection(
+    client: httpx.AsyncClient, chat_provider: FakeChatProvider
+) -> None:
+    from app.services import conversations
+
+    owner_id, owner_token = await _signup(client, "mcp-ask-owner@example.com", ["chat:use"])
+    async with user_session(owner_id) as session:
+        owner = await session.get(User, owner_id)
+        assert owner is not None
+        conversation = await conversations.create_conversation(session, owner, "Existing")
+        conversation_id = conversation.id
+    chat_provider.replies = (TextDelta("Continued."), Completed(Usage(2, 1)))
+    continued = (await call(client, owner_token, "ask_assistant", {
+        "message": "Continue", "conversation_id": conversation_id,
+    }))["result"]
+    assert continued["structuredContent"]["conversation_id"] == conversation_id
+
+    _, other_token = await _signup(client, "mcp-ask-other@example.com", ["chat:use"])
+    denied = (await call(client, other_token, "ask_assistant", {
+        "message": "Private", "conversation_id": conversation_id,
+    }))["result"]
+    assert denied["isError"] is True and denied["content"][0]["text"] == "CONVERSATION_NOT_FOUND"
+    async with user_session(owner_id) as session:
+        assert len((await session.scalars(
+            select(Message).where(Message.conversation_id == conversation_id)
+        )).all()) == 2
+
+
+async def test_ask_assistant_scope_module_and_quota(
+    client: httpx.AsyncClient, chat_provider: FakeChatProvider,
+) -> None:
+    from app.services import usage
+
+    user_id, no_scope = await _signup(client, "mcp-ask-scope@example.com", ["tasks:read"])
+    assert (await call(client, no_scope, "ask_assistant", {"message": "Denied"}))[
+        "error"]["code"] == -32001
+
+    await _login_again(client, "mcp-ask-scope@example.com")
+    token = (await client.post("/api/v1/tokens", json={
+        "name": "chat", "scopes": ["chat:use"],
+    })).json()["token"]
+    assert (await client.put("/api/v1/admin/modules/chat", json={"enabled": False})).status_code == 200
+    client.cookies.clear()
+    blocked = await call(client, token, "ask_assistant", {"message": "Disabled"})
+    assert blocked["error"]["code"] == -32002
+    await _login_again(client, "mcp-ask-scope@example.com")
+    assert (await client.put("/api/v1/admin/modules/chat", json={"enabled": True})).status_code == 200
+    assert (await client.put("/api/v1/admin/quotas", json={"monthly_token_limit": 2})).status_code == 200
+    async with user_session(user_id) as session:
+        await usage.add(session, user_id, {usage.INPUT_TOKENS: 2})
+    client.cookies.clear()
+    quota = (await call(client, token, "ask_assistant", {"message": "Over quota"}))["result"]
+    assert quota["isError"] is True and quota["content"][0]["text"] == "QUOTA_EXCEEDED"
+    assert chat_provider.requests == []
+
+
+async def test_ask_assistant_uses_the_shared_chat_rate_limit(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, chat_provider: FakeChatProvider,
+) -> None:
+    from app.config import get_settings
+
+    _, token = await _signup(client, "mcp-ask-rate@example.com", ["chat:use"])
+    monkeypatch.setattr(get_settings(), "chat_rate_limit_requests", 1)
+    chat_provider.replies = (TextDelta("Allowed."), Completed(Usage(1, 1)))
+    assert (await call(client, token, "ask_assistant", {"message": "First"}))["result"]["isError"] is False
+    limited = (await call(client, token, "ask_assistant", {"message": "Second"}))["result"]
+    assert limited["isError"] is True and limited["content"][0]["text"] == "RATE_LIMITED"
+
+
+async def test_ask_assistant_pending_write_is_not_executed(
+    client: httpx.AsyncClient, chat_provider: FakeChatProvider
+) -> None:
+    user_id = await _login(client, "mcp-ask-pending@example.com")
+    token = (await client.post("/api/v1/tokens", json={
+        "name": "chat", "scopes": ["chat:use"],
+    })).json()["token"]
+    assert (await client.put("/api/v1/agent/settings", json={"write_mode": "ask"})).status_code == 200
+    client.cookies.clear()
+    chat_provider.replies = (
+        TextDelta("I can create that task."),
+        ToolCall("call-create", "create_task", '{"title":"MCP proposal"}'),
+        Completed(Usage(3, 2)),
+    )
+    result = (await call(client, token, "ask_assistant", {"message": "Create a task"}))["result"]
+    assert result["isError"] is False
+    output = result["structuredContent"]
+    assert "await approval in the web UI" in output["text"]
+    assert len(output["pending_actions"]) == 1
+    assert output["pending_actions"][0]["tool"] == "create_task"
+    assert output["pending_actions"][0]["arguments"] == {
+        "title": "MCP proposal", "notes": None, "due_at": None,
+    }
+    async with user_session(user_id) as session:
+        assert (await session.scalars(select(Task))).all() == []
+        assert (await session.scalars(select(AgentAction))).one().status == "pending"
+
+
+async def test_ask_assistant_reports_unconfigured_provider_as_tool_error(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi import HTTPException
+
+    _, token = await _signup(client, "mcp-ask-unconfigured@example.com", ["chat:use"])
+
+    def unconfigured(_request):
+        raise HTTPException(status_code=503, detail="AI_NOT_CONFIGURED")
+
+    monkeypatch.setattr("app.mcp.router._chat_provider", unconfigured)
+    result = (await call(client, token, "ask_assistant", {"message": "Hello"}))['result']
+    assert result["isError"] is True and result["content"][0]["text"] == "AI_NOT_CONFIGURED"
+
+
+async def test_ask_assistant_timeout_is_a_stable_tool_error(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, token = await _signup(client, "mcp-ask-timeout@example.com", ["chat:use"])
+    real_timeout = asyncio.timeout
+    monkeypatch.setattr("app.mcp.tools.asyncio.timeout", lambda _seconds: real_timeout(0))
+    result = (await call(client, token, "ask_assistant", {"message": "This will time out"}))['result']
+    assert result["isError"] is True and result["content"][0]["text"] == "CHAT_TIMEOUT"
 
 
 async def test_knowledge_search_tool_returns_citations(client: httpx.AsyncClient, memory_storage) -> None:

@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.providers import EmbeddingProvider
+from app.ai.providers import ChatProvider, EmbeddingProvider, WebSearchProvider
+from app.auth.rate_limit import RateLimitStore
 from app.mcp.auth import McpPrincipal
 from app.mcp.tools import TOOLS, TOOLS_BY_NAME, Tool, ToolContext, ToolError
 from app.services import audio, files, usage
@@ -53,6 +54,9 @@ class McpContext:
     open_session: Callable[[], AbstractAsyncContextManager[AsyncSession]]
     embedder: EmbeddingProvider
     storage: Storage
+    chat_provider: Callable[[], ChatProvider]
+    web_search: WebSearchProvider | None
+    rate_limit_store: RateLimitStore
 
 
 def _tool_allowed(tool: Tool, principal: McpPrincipal) -> bool:
@@ -112,7 +116,9 @@ async def _tools_call(params: dict[str, Any], ctx: McpContext) -> dict[str, Any]
             result = await tool.handler(
                 ToolContext(
                     session=session, user=ctx.principal.user, embedder=ctx.embedder,
-                    storage=ctx.storage, token_id=ctx.principal.token_id
+                    storage=ctx.storage, token_id=ctx.principal.token_id,
+                    chat_provider=ctx.chat_provider, web_search=ctx.web_search,
+                    rate_limit_store=ctx.rate_limit_store,
                 ), parsed
             )
     except ToolError as exc:

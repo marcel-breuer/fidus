@@ -5,8 +5,8 @@ import json
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
-from app.ai.deps import get_embedding_provider
-from app.ai.providers import EmbeddingProvider
+from app.ai.deps import get_chat_provider, get_embedding_provider, get_web_search_provider
+from app.ai.providers import ChatProvider, EmbeddingProvider, WebSearchProvider
 from app.db.session import user_session
 from app.mcp.auth import McpPrincipal, current_mcp_principal
 from app.mcp.protocol import (
@@ -38,6 +38,16 @@ class _LazyEmbedder:
         return await provider.embed(texts)
 
 
+def _chat_provider(request: Request) -> ChatProvider:
+    factory = request.app.dependency_overrides.get(get_chat_provider, get_chat_provider)
+    return factory()
+
+
+def _web_search_provider(request: Request) -> WebSearchProvider | None:
+    factory = request.app.dependency_overrides.get(get_web_search_provider, get_web_search_provider)
+    return factory()
+
+
 def _error(code: int, message: str, status: int) -> JSONResponse:
     return JSONResponse(JsonRpcError(code, message).body(None), status_code=status)
 
@@ -67,6 +77,9 @@ async def post_mcp(
         open_session=lambda: user_session(principal.user.id),
         embedder=_LazyEmbedder(request),
         storage=storage,
+        chat_provider=lambda: _chat_provider(request),
+        web_search=_web_search_provider(request),
+        rate_limit_store=principal.rate_limit_store,
     )
     response = await handle_message(message, ctx)
     if response is None:

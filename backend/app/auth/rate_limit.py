@@ -7,6 +7,7 @@ from redis.asyncio import Redis
 
 from app.auth.client_ip import client_ip
 from app.config import Settings, get_settings
+from app.db.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -108,24 +109,29 @@ def enforce_user_rate_limit(scope: str):
         user: User = Depends(current_active_user),
         store: Redis = Depends(get_redis),
     ) -> None:
-        settings = get_settings()
-        requests_limit = getattr(settings, f"{scope}_rate_limit_requests")
-        window_seconds = getattr(settings, f"{scope}_rate_limit_window_seconds")
-        try:
-            retry_after = await consume_window(
-                store,
-                rate_limit_key(f"user-{scope}", user.id, settings),
-                requests_limit,
-                window_seconds,
-            )
-        except Exception:
-            logger.warning("User rate-limit storage unavailable; allowing request", extra={"scope": scope})
-            return
-        if retry_after is not None:
-            raise HTTPException(
-                status_code=429,
-                detail="RATE_LIMITED",
-                headers={"Retry-After": str(retry_after)},
-            )
+        await enforce_user_rate_limit_for(user, scope, store)
 
     return enforce
+
+
+async def enforce_user_rate_limit_for(user: User, scope: str, store: RateLimitStore) -> None:
+    """Apply the same per-user window from non-HTTP adapters such as MCP."""
+    settings = get_settings()
+    requests_limit = getattr(settings, f"{scope}_rate_limit_requests")
+    window_seconds = getattr(settings, f"{scope}_rate_limit_window_seconds")
+    try:
+        retry_after = await consume_window(
+            store,
+            rate_limit_key(f"user-{scope}", user.id, settings),
+            requests_limit,
+            window_seconds,
+        )
+    except Exception:
+        logger.warning("User rate-limit storage unavailable; allowing request", extra={"scope": scope})
+        return
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail="RATE_LIMITED",
+            headers={"Retry-After": str(retry_after)},
+        )

@@ -10,7 +10,7 @@ from fastapi import Depends, HTTPException, Request
 from redis.asyncio import Redis
 
 from app.auth.client_ip import client_ip
-from app.auth.rate_limit import consume_window, get_redis, rate_limit_key
+from app.auth.rate_limit import RateLimitStore, consume_window, get_redis, rate_limit_key
 from app.config import get_settings
 from app.db.models import User
 from app.db.session import system_session
@@ -23,6 +23,7 @@ class McpPrincipal:
     user: User
     token_id: str
     scopes: frozenset[str]
+    rate_limit_store: RateLimitStore
 
 
 def _unauthorized() -> HTTPException:
@@ -81,4 +82,6 @@ async def current_mcp_principal(request: Request, store: Redis = Depends(get_red
         settings.mcp_rate_limit_requests,
         settings.mcp_rate_limit_window_seconds,
     )
-    return McpPrincipal(user=user, token_id=identity.token_id, scopes=identity.scopes)
+    return McpPrincipal(
+        user=user, token_id=identity.token_id, scopes=identity.scopes, rate_limit_store=store
+    )
