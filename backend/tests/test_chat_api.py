@@ -91,6 +91,7 @@ async def test_chat_turn_persists_messages_usage_history_and_title(
     ]
     assert {tool.name for tool in request.tools} == {
         "search_knowledge", "search_conversations", "web_search", "remember", "create_task",
+        "list_tasks", "complete_task",
         "create_file", "update_file",
     }
 
