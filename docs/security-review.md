@@ -1,6 +1,6 @@
 # Security review
 
-Scope: the whole repository at the hardening step for the first release (issue #23), with the admin audit/invitation database boundary reviewed for issues #62 and #63. Date: 2026-11-24. Method: code reading, schema inspection on a migrated database, header and cookie inspection against a running stack, `pip-audit`, `npm audit`. A review at one point in time, not a penetration test; re-run it for releases that touch authentication, storage or the gateway.
+Scope: the whole-repository hardening review for the first release (issue #23, 2026-11-24), the admin audit/invitation boundary (issues #62 and #63), and the admin usage aggregate boundary (issue #94, 2026-12-08). The usage boundary review covers code, migration and the migrated-database tests; it does not refresh the earlier dependency or transport checks. These are point-in-time reviews, not penetration tests; re-run the relevant checks for releases that touch authentication, storage or the gateway.
 
 ## Summary
 
@@ -31,7 +31,7 @@ Scope: the whole repository at the hardening step for the first release (issue #
 
 ## SECURITY DEFINER inventory
 
-Eleven functions, all in schema `public`, `SET search_path = public`, owned by the migration role, `EXECUTE` revoked from PUBLIC and granted to the application role only. The set is pinned by `test_security_definer_inventory_is_exactly_the_reviewed_set`; adding another fails the test until it is reviewed and listed here.
+Twelve functions, all in schema `public`, `SET search_path = public`, owned by the migration role, `EXECUTE` revoked from PUBLIC and granted to the application role only. The set is pinned by `test_security_definer_inventory_is_exactly_the_reviewed_set`; adding another fails the test until it is reviewed and listed here.
 
 | Function | Purpose | Exposure |
 | --- | --- | --- |
@@ -46,8 +46,9 @@ Eleven functions, all in schema `public`, `SET search_path = public`, owned by t
 | `admin_list_invitations()` | Active admins share the outstanding invitation list | invitation id and expiry only; checks the active admin against transaction-local `app.user_id`; omits used and expired invitations |
 | `admin_revoke_invitation(p_invitation_id text)` | Active admins revoke an outstanding invitation created by any admin | boolean only; checks the active admin against `app.user_id`; deletes only an unused invitation |
 | `admin_list_audit_entries(p_before_created_at timestamptz, p_before_id text, p_row_limit integer)` | Admin instance audit viewer | paginated audit metadata only; checks the active admin against `app.user_id`; never returns `details` |
+| `admin_list_usage(p_days integer, p_after_email text, p_row_limit integer)` | Admin per-user usage overview | email and six aggregated counters only; checks the active admin against `app.user_id`, clamps the range to 1–90 days and page size to 101 rows; no content or usage row ids |
 
-The admin functions are called only by the shared invitation/audit services in a transaction established with the authenticated admin's RLS context. Invitation rows continue to have `FORCE ROW LEVEL SECURITY` and the `created_by` policy; the functions do not broaden that policy or add direct cross-admin application-role table access. Audit rows retain their per-owner policy and append-only table grants. Audit instance reads expose ids, actor, action, target type/id and timestamp; arbitrary `details` JSON remains hidden. API tests cover a second admin listing and revoking another admin's invitation, while a member context gets no rows/cannot revoke; the RLS inventory also tests exact function grants and the app-role boundary.
+The admin functions are called only by the shared invitation/audit/usage services in a transaction established with the authenticated admin's RLS context. Invitation rows continue to have `FORCE ROW LEVEL SECURITY` and the `created_by` policy; the functions do not broaden that policy or add direct cross-admin application-role table access. Audit rows retain their per-owner policy and append-only table grants. Audit instance reads expose ids, actor, action, target type/id and timestamp; arbitrary `details` JSON remains hidden. Usage reads expose only per-user email and aggregate counters for 1–90 days, including zero-use users, with email-keyset pagination; the underlying forced-RLS policy and table grants are unchanged. API tests cover the admin aggregates, date range and pagination, while anonymous and member requests are rejected and a missing admin database context gets no rows; the RLS inventory also tests exact function grants and the app-role boundary.
 
 `users` and `sessions` are not row-level-secured because authentication reads them before a user context exists; the application role can select, insert and update `users` and select, insert and delete `sessions`, nothing else. `module_settings`, `instance_settings` and `oauth_clients` hold instance-wide data; OAuth clients contain public registration metadata only.
 

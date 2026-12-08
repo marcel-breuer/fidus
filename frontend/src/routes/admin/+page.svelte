@@ -6,6 +6,7 @@
 		createInvitation,
 		getAdminAudit,
 		getAdminModules,
+		getAdminUsage,
 		getAdminUsers,
 		getInvitations,
 		getRegistration,
@@ -22,6 +23,7 @@
 		type RegistrationMode,
 		type RegistrationSetting
 	} from '#lib/api/admin.ts';
+	import { USAGE_PERIODS, type UsagePeriod } from '#lib/api/usage.ts';
 	import { formatDate } from '#lib/i18n/index.ts';
 	import type { MessageKey } from '#lib/i18n/index.ts';
 	import { getT } from '#lib/i18n/context.ts';
@@ -35,6 +37,7 @@
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
 	import { Switch } from '#lib/components/ui/switch/index.ts';
+	import * as Table from '#lib/components/ui/table/index.ts';
 
 	const t = getT();
 	let modules = $state<AdminModule[]>([]);
@@ -46,6 +49,11 @@
 	let userCursor = $state<string | null>(null);
 	let auditEntries = $state<import('#lib/api/admin.ts').AdminAuditPage['items']>([]);
 	let auditCursor = $state<string | null>(null);
+	let usageRows = $state<import('#lib/api/admin.ts').AdminUsagePage['items']>([]);
+	let usageCursor = $state<string | null>(null);
+	let usageDays = $state<UsagePeriod>(30);
+	let usageLoading = $state(true);
+	let usageFailed = $state(false);
 	let registration = $state<RegistrationSetting | null>(null);
 	let registrationSaved = $state(false);
 	let userError = $state<MessageKey | ''>('');
@@ -56,6 +64,7 @@
 	const inviteLink = $derived(
 		created ? buildInviteLink(page.url.origin, created.token) : ''
 	);
+	const numberFormat = $derived(new Intl.NumberFormat(page.data.locale));
 
 	async function load() {
 		loading = true;
@@ -126,7 +135,22 @@
 		}
 	}
 
-	onMount(load);
+	async function loadUsage(days: UsagePeriod = usageDays, cursor?: string) {
+		usageDays = days;
+		usageLoading = true;
+		usageFailed = false;
+		try {
+			const result = await getAdminUsage(days, cursor);
+			usageRows = result.items;
+			usageCursor = result.next_cursor;
+		} catch {
+			usageFailed = true;
+		} finally {
+			usageLoading = false;
+		}
+	}
+
+	onMount(() => { void load(); void loadUsage(); });
 
 	async function changeUser(
 		user: AdminUser,
@@ -323,6 +347,62 @@
 			{/if}
 			{#if !loading && userCursor}
 				<div><Button type="button" variant="outline" disabled={busyKey === 'users'} onclick={nextUsers}>{t('admin.users.next')}</Button></div>
+			{/if}
+		</CardContent>
+	</Card>
+
+	<Card class="min-w-0" role="region" aria-labelledby="usage-title" aria-busy={usageLoading}>
+		<CardHeader>
+			<CardTitle><h2 id="usage-title" class="text-lg font-semibold">{t('admin.usage.title')}</h2></CardTitle>
+		</CardHeader>
+		<CardContent class="gap-4">
+			<p class="text-sm text-muted-foreground">{t('admin.usage.description')}</p>
+			<div class="flex flex-wrap gap-2" role="group" aria-label={t('admin.usage.period')}>
+				{#each USAGE_PERIODS as days (days)}
+					<Button type="button" variant={usageDays === days ? 'default' : 'outline'} aria-pressed={usageDays === days} disabled={usageLoading} onclick={() => loadUsage(days)}>
+						{t(`usage.period.${days}` as MessageKey)}
+					</Button>
+				{/each}
+			</div>
+			{#if usageFailed}
+				<Alert variant="destructive">
+					<AlertDescription class="text-foreground">{t('common.error')}</AlertDescription>
+				</Alert>
+				<div><Button type="button" variant="outline" onclick={() => loadUsage()}>{t('common.retry')}</Button></div>
+			{:else if usageLoading}
+				<p role="status">{t('common.loading')}</p>
+			{:else if usageRows.length === 0}
+				<p>{t('admin.usage.empty')}</p>
+			{:else}
+				<Table.Root>
+					<Table.Header>
+						<Table.Row>
+							<Table.Head scope="col" class="text-muted-foreground">{t('admin.usage.email')}</Table.Head>
+							<Table.Head scope="col" class="text-right text-muted-foreground">{t('admin.usage.chat')}</Table.Head>
+							<Table.Head scope="col" class="text-right text-muted-foreground">{t('usage.metric.input_tokens')}</Table.Head>
+							<Table.Head scope="col" class="text-right text-muted-foreground">{t('usage.metric.output_tokens')}</Table.Head>
+							<Table.Head scope="col" class="text-right text-muted-foreground">{t('admin.usage.transcription')}</Table.Head>
+							<Table.Head scope="col" class="text-right text-muted-foreground">{t('usage.metric.embedding_chunks')}</Table.Head>
+							<Table.Head scope="col" class="text-right text-muted-foreground">{t('usage.metric.mcp_calls')}</Table.Head>
+						</Table.Row>
+					</Table.Header>
+					<Table.Body>
+						{#each usageRows as row (row.email)}
+							<Table.Row>
+								<Table.Head scope="row" class="font-normal">{row.email}</Table.Head>
+								<Table.Cell class="text-right tabular-nums">{numberFormat.format(row.chat_requests)}</Table.Cell>
+								<Table.Cell class="text-right tabular-nums">{numberFormat.format(row.input_tokens)}</Table.Cell>
+								<Table.Cell class="text-right tabular-nums">{numberFormat.format(row.output_tokens)}</Table.Cell>
+								<Table.Cell class="text-right tabular-nums">{numberFormat.format(row.transcription_seconds)}</Table.Cell>
+								<Table.Cell class="text-right tabular-nums">{numberFormat.format(row.embedding_chunks)}</Table.Cell>
+								<Table.Cell class="text-right tabular-nums">{numberFormat.format(row.mcp_calls)}</Table.Cell>
+							</Table.Row>
+						{/each}
+					</Table.Body>
+				</Table.Root>
+				{#if usageCursor}
+					<div><Button type="button" variant="outline" disabled={usageLoading} onclick={() => loadUsage(usageDays, usageCursor ?? undefined)}>{t('admin.usage.next')}</Button></div>
+				{/if}
 			{/if}
 		</CardContent>
 	</Card>

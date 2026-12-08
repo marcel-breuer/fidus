@@ -11,7 +11,7 @@ from app.api.deps import get_user_scoped_session
 from app.auth.manager import current_active_user
 from app.config import RegistrationMode, get_settings
 from app.db.models import User
-from app.services import admin_users, audit, instance_settings, pagination
+from app.services import admin_users, audit, instance_settings, pagination, usage
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -47,6 +47,21 @@ class AdminAuditEntryOut(BaseModel):
 
 class AdminAuditPage(BaseModel):
     items: list[AdminAuditEntryOut]
+    next_cursor: str | None
+
+
+class AdminUsageOut(BaseModel):
+    email: str
+    chat_requests: int
+    input_tokens: int
+    output_tokens: int
+    transcription_seconds: int
+    embedding_chunks: int
+    mcp_calls: int
+
+
+class AdminUsagePage(BaseModel):
+    items: list[AdminUsageOut]
     next_cursor: str | None
 
 
@@ -136,6 +151,20 @@ async def get_admin_audit(
         next_cursor = pagination.encode_cursor(last["created_at"], str(last["id"]))
         rows = rows[:limit]
     return AdminAuditPage(items=[AdminAuditEntryOut(**row) for row in rows], next_cursor=next_cursor)
+
+
+@router.get("/usage", response_model=AdminUsagePage)
+async def get_admin_usage(
+    days: int = Query(default=usage.DEFAULT_DAYS, ge=1, le=usage.MAX_DAYS),
+    cursor: str | None = Query(default=None, max_length=254),
+    admin: User = Depends(current_admin),
+    session: AsyncSession = Depends(get_user_scoped_session),
+) -> AdminUsagePage:
+    rows = await usage.admin_summary(session, admin, days=days, after_email=cursor, limit=101)
+    next_cursor = rows[100]["email"] if len(rows) > 100 else None
+    return AdminUsagePage(
+        items=[AdminUsageOut(**row) for row in rows[:100]], next_cursor=next_cursor
+    )
 
 
 @router.patch("/users/{user_id}", response_model=AdminUserOut)
