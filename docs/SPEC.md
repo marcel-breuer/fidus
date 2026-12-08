@@ -54,6 +54,7 @@ Stage 1 (`Refs #19`) implements the user-facing file tree, local volume storage,
 
 ### Tasks module
 - Implemented: user-scoped tasks with notes, due date, reminder time, completion/reopen, soft deletion and open/done/all filtering.
+- The chat agent can list a bounded set of tasks by status and optional due date, and propose task completion by id and the exact title returned by `list_tasks`. The title must still match when completion runs. Completion follows the user's write-confirmation policy and is audited.
 - Implemented: persistent in-app reminders surfaced in the localized UI and dismissible by the user.
 - No e-mail or push reminders.
 

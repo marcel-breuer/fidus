@@ -8,12 +8,13 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.providers import EmbeddingProvider, ToolSpec, WebSearchProvider
+from app.api.tasks import TaskOut
 from app.db.models import User
 from app.services import audit, conversations, files, memories, retrieval, tasks
 from app.storage.base import Storage, StorageTooLarge
@@ -77,6 +78,17 @@ class CreateTaskInput(BaseModel):
     title: str = Field(min_length=1, max_length=500)
     notes: str | None = Field(default=None, max_length=5000)
     due_at: datetime | None = Field(default=None, description="ISO 8601 date and time with offset")
+
+
+class ListTasksInput(BaseModel):
+    status: Literal["open", "done", "all"] = "open"
+    due_before: datetime | None = None
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class CompleteTaskInput(BaseModel):
+    task_id: str = Field(min_length=1, max_length=26)
+    title: str = Field(min_length=1, max_length=500, description="Exact title returned by list_tasks")
 
 
 class CreateFileInput(BaseModel):
@@ -147,6 +159,28 @@ async def _create_task(ctx: ToolContext, args: CreateTaskInput) -> ToolOutput:
     return ToolOutput(data={"created": True}, target=("task", task.id))
 
 
+async def _list_tasks(ctx: ToolContext, args: ListTasksInput) -> ToolOutput:
+    items, _ = await tasks.list_tasks(ctx.session, ctx.user, args.status, args.due_before, limit=args.limit)
+    return ToolOutput(data={"items": [
+        TaskOut.model_validate(item, from_attributes=True).model_dump(mode="json") for item in items
+    ]})
+
+
+async def _complete_task(ctx: ToolContext, args: CompleteTaskInput) -> ToolOutput:
+    task = await tasks.get_task(ctx.session, ctx.user, args.task_id)
+    if task is None:
+        raise ToolError("TASK_NOT_FOUND")
+    if task.title != args.title:
+        raise ToolError("TASK_TITLE_MISMATCH")
+    task = await tasks.complete_task(ctx.session, ctx.user, args.task_id)
+    if task is None:
+        raise ToolError("TASK_NOT_FOUND")
+    return ToolOutput(
+        data=TaskOut.model_validate(task, from_attributes=True).model_dump(mode="json"),
+        target=("task", task.id),
+    )
+
+
 async def _write_file(
     ctx: ToolContext, args: CreateFileInput | UpdateFileInput
 ) -> ToolOutput:
@@ -190,6 +224,14 @@ REGISTRY: dict[str, Tool] = {tool.name: tool for tool in (
     Tool(
         "create_task", "Create a task for the user, optionally with notes and a due date.",
         CreateTaskInput, _create_task, write=True, module="tasks",
+    ),
+    Tool(
+        "list_tasks", "List the user's tasks by status and optional due date, up to 100 results.",
+        ListTasksInput, _list_tasks, module="tasks",
+    ),
+    Tool(
+        "complete_task", "Mark one of the user's tasks as done by task id and exact title from list_tasks.",
+        CompleteTaskInput, _complete_task, write=True, module="tasks",
     ),
     Tool(
         "create_file",

@@ -205,6 +205,8 @@ export const de: Record<MessageKey, string> = {
 	'chat.tool.search_conversations': 'Suche in Unterhaltungen',
 	'chat.tool.remember': 'Im Gedächtnis speichern',
 	'chat.tool.create_task': 'Aufgabe anlegen',
+	'chat.tool.list_tasks': 'Aufgaben auflisten',
+	'chat.tool.complete_task': 'Aufgabe erledigen',
 	'chat.tool.create_file': 'Datei anlegen',
 	'chat.tool.update_file': 'Datei aktualisieren',
 	'chat.actionTitle': 'Der Assistent bittet um deine Zustimmung',
