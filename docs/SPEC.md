@@ -36,21 +36,21 @@ Implemented: Docker Compose stack, authentication with registration modes and si
 - File attachments on messages (PDF, text and images): implemented; 10 MiB per file and 5 files per message. Extracted text is passed as untrusted context; images are sent through the configured chat provider.
 - Knowledge: RAG over uploaded files, conversation history search, durable memories and web search are implemented; notes are not
 
-Chat Stage 3 (`Refs #18`) implements durable memories (view, add, edit, delete at `/chat/memories`; injected into chat context), conversation history search, web search through a provider interface, numbered citations for file passages, earlier messages and web results, and typed agent tools (`search_knowledge`, `search_conversations`, `web_search`, `remember`, `create_task`, `create_file`, `update_file`). Agent writes ask for confirmation in the chat by default; a per-user setting lets the assistant act without asking. Agent writes, rejected actions, and user memory edits/deletions are recorded in the user's audit log, viewable at `/chat/audit`. Attachments are stored privately, and approving or rejecting an action starts a follow-up assistant turn. Resuming an interrupted stream is not implemented.
+Chat Stage 3 (`Refs #18`) implements durable memories (view, add, edit, delete at `/chat/memories`; injected into chat context), conversation history search, web search through a provider interface, numbered citations for file passages, earlier messages and web results, and typed agent tools (`search_knowledge`, `search_conversations`, `web_search`, `remember`, `create_task`, `create_file`, `update_file`). Agent writes ask for confirmation in the chat by default; a per-user setting lets the assistant act without asking. Agent writes, rejected actions, and user memory edits/deletions are recorded in the user's audit log, viewable at `/chat/audit`. Attachments are stored privately, and approving or rejecting an action starts a follow-up assistant turn. Dropped stream recovery is unavailable because partial assistant output is not persisted.
 
 ### Audio
-- Browser recording (MediaRecorder) and file upload on the audio page; inserting a transcript into a chat message is not implemented
+- Browser recording (MediaRecorder) and file upload on the audio page.
 - Audio upload as memo: transcribe, store transcript as a searchable document
 - Stale transcriptions are requeued after a configurable timeout; duplicate transcription jobs are ignored while a memo is already being processed
 - Long files: ffmpeg segmenting and asynchronous processing (transcription API limit: 25 MB per file; uploads up to 100 MB)
 - Text-to-speech on demand for memo transcripts and assistant chat messages, cached per memo/message
-- Chat dictation records short clips in the browser and inserts the synchronous transcript into the composer; it does not create a memo
+- Chat dictation records short clips in the browser and inserts the synchronous transcript into the composer; it does not create a memo. Inserting an existing memo transcript into a chat message is planned (#93).
 
 ### Files module
 - Folder and file browser, files created by the user or by the agent
 - Content feeds the RAG index
 
-Stage 1 (`Refs #19`) implements the user-facing file tree, local volume storage, streamed uploads, versions and downloads. Stage 2 (`Refs #19`) implements plain text, Markdown, PDF and DOCX extraction; overlap-aware chunks and configured embeddings; per-user document/chunk tables; a background indexing job with retry; hybrid vector/full-text retrieval with file/version/position/snippet citations; and localized indexing status plus search in the Files page. Agent-created files, citations in chat answers and chat attachments remain later work.
+Stage 1 (`Refs #19`) implements the user-facing file tree, local volume storage, streamed uploads, versions and downloads. Stage 2 (`Refs #19`) implements plain text, Markdown, PDF and DOCX extraction; overlap-aware chunks and configured embeddings; per-user document/chunk tables; a background indexing job with retry; hybrid vector/full-text retrieval with file/version/position/snippet citations; and localized indexing status plus search in the Files page. Agent-created files, citations in chat answers and chat attachments are implemented.
 
 ### Tasks module
 - Implemented: user-scoped tasks with notes, due date, reminder time, completion/reopen, soft deletion and open/done/all filtering.
