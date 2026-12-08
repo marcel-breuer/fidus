@@ -61,8 +61,12 @@ class TaskOut(BaseModel):
     updated_at: datetime
 
 
-class TaskPage(BaseModel):
-    items: list[TaskOut]
+class TaskFeedOut(TaskOut):
+    deleted_at: datetime | None = None
+
+
+class TaskFeedPage(BaseModel):
+    items: list[TaskFeedOut]
     next_cursor: str | None
 
 
@@ -111,21 +115,27 @@ async def post_task(
     return TaskOut.model_validate(task, from_attributes=True)
 
 
-@router.get("/tasks", response_model=TaskPage)
+@router.get("/tasks", response_model=TaskFeedPage)
 async def get_tasks(
     status: Literal["open", "done", "all"] = Query(default="open"),
     due_before: datetime | None = None,
+    updated_since: datetime | None = None,
     cursor: str | None = None,
     limit: int = Query(default=50, ge=1, le=100),
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
-) -> TaskPage:
+) -> TaskFeedPage:
+    if updated_since is not None and updated_since.utcoffset() is None:
+        raise HTTPException(status_code=422, detail="updated_since must include a timezone offset")
     try:
-        items, next_cursor = await tasks.list_tasks(session, user, status, due_before, cursor, limit)
+        if updated_since is None:
+            items, next_cursor = await tasks.list_tasks(session, user, status, due_before, cursor, limit)
+        else:
+            items, next_cursor = await tasks.list_updated_tasks(session, user, updated_since, cursor, limit)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="INVALID_CURSOR") from exc
-    return TaskPage(
-        items=[TaskOut.model_validate(item, from_attributes=True) for item in items],
+    return TaskFeedPage(
+        items=[TaskFeedOut.model_validate(item, from_attributes=True) for item in items],
         next_cursor=next_cursor,
     )
 

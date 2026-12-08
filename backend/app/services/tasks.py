@@ -25,6 +25,11 @@ def encode_task_cursor(task: Task) -> str:
     return base64.urlsafe_b64encode(value).decode()
 
 
+def _encode_updated_task_cursor(task: Task) -> str:
+    value = f"{task.updated_at.isoformat()}|{task.id}".encode()
+    return base64.urlsafe_b64encode(value).decode()
+
+
 async def create_task(
     session: AsyncSession,
     user: User,
@@ -69,6 +74,23 @@ async def list_tasks(
     return rows[:limit], next_cursor
 
 
+async def list_updated_tasks(
+    session: AsyncSession,
+    user: User,
+    updated_since: datetime,
+    cursor: str | None = None,
+    limit: int = 50,
+) -> tuple[list[Task], str | None]:
+    query = select(Task).where(Task.user_id == user.id, Task.updated_at > updated_since)
+    position = _cursor_value(cursor)
+    if position:
+        updated_at, task_id = position
+        query = query.where(tuple_(Task.updated_at, Task.id) > tuple_(updated_at, task_id))
+    rows = list(await session.scalars(query.order_by(Task.updated_at, Task.id).limit(limit + 1)))
+    next_cursor = _encode_updated_task_cursor(rows[limit - 1]) if len(rows) > limit else None
+    return rows[:limit], next_cursor
+
+
 async def get_task(session: AsyncSession, user: User, task_id: str) -> Task | None:
     return await session.scalar(
         select(Task).where(Task.id == task_id, Task.user_id == user.id, Task.deleted_at.is_(None))
@@ -85,12 +107,14 @@ async def update_task(
     for field in ("title", "notes", "due_at", "remind_at"):
         if field in changes:
             setattr(task, field, changes[field])
+    changed_at = now or datetime.now(UTC)
     if task.remind_at != old_remind_at:
         await session.execute(
             Reminder.__table__.update()
             .where(Reminder.task_id == task.id, Reminder.state == "pending")
-            .values(state="dismissed", updated_at=now or datetime.now(UTC))
+            .values(state="dismissed", updated_at=changed_at)
         )
+    task.updated_at = changed_at
     await session.flush()
     await session.refresh(task)
     return task
@@ -101,6 +125,7 @@ async def _set_done(session: AsyncSession, user: User, task_id: str, done: bool,
     if task is None:
         return None
     task.done_at = now if done else None
+    task.updated_at = now
     if done:
         await session.execute(
             Reminder.__table__.update()
@@ -128,6 +153,7 @@ async def delete_task(session: AsyncSession, user: User, task_id: str, *, now: d
         return False
     deleted_at = now or datetime.now(UTC)
     task.deleted_at = deleted_at
+    task.updated_at = deleted_at
     await session.execute(
         Reminder.__table__.update()
         .where(Reminder.task_id == task.id, Reminder.state == "pending")

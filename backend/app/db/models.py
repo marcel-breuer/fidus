@@ -37,6 +37,7 @@ class Task(TimestampMixin, Base):
     """A user-owned to-do item with optional due and reminder times."""
 
     __tablename__ = "tasks"
+    __table_args__ = (Index("ix_tasks_user_updated_id", "user_id", "updated_at", "id"),)
 
     id: Mapped[str] = mapped_column(String(26), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(

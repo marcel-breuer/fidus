@@ -301,7 +301,8 @@ async def test_task_tools_match_the_rest_operations(client: httpx.AsyncClient) -
     # The REST adapter sees exactly what the MCP adapter wrote.
     await _login_again(client, "mcp-tasks@example.com")
     rest = (await client.get("/api/v1/tasks", params={"status": "all"})).json()
-    assert rest["items"] == all_tasks
+    assert all("deleted_at" not in item for item in all_tasks)
+    assert rest["items"] == [{**item, "deleted_at": None} for item in all_tasks]
     async with user_session(user_id) as session:
         assert len((await session.scalars(select(Task))).all()) == 1
 
