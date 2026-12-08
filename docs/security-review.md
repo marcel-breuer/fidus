@@ -1,6 +1,6 @@
 # Security review
 
-Scope: the whole-repository hardening review for the first release (issue #23, 2026-11-24), the admin audit/invitation boundary (issues #62 and #63), and the admin usage aggregate boundary (issue #94, 2026-12-08). The usage boundary review covers code, migration and the migrated-database tests; it does not refresh the earlier dependency or transport checks. These are point-in-time reviews, not penetration tests; re-run the relevant checks for releases that touch authentication, storage or the gateway.
+Scope: the whole-repository hardening review for the first release (issue #23, 2026-11-24), the admin audit/invitation boundary (issues #62 and #63), the admin usage aggregate boundary (issue #94, 2026-12-08), and monthly quota enforcement (issue #95, 2026-12-08). The usage and quota review covers code and tests; it does not refresh the earlier dependency or transport checks. These are point-in-time reviews, not penetration tests; re-run the relevant checks for releases that touch authentication, storage or the gateway.
 
 ## Summary
 
@@ -87,6 +87,8 @@ HSTS is intentionally left to the TLS terminator, because the gateway only sees 
 | Chat turns and message speech | `CHAT_RATE_LIMIT_REQUESTS` per user per window | Redis fixed window; fails open when Redis is down (logged) |
 | File and chat-attachment uploads | `FILE_UPLOAD_RATE_LIMIT_REQUESTS` per user per window | same behavior |
 | Audio memo uploads and chat dictation | `TRANSCRIPTION_RATE_LIMIT_REQUESTS` per user per window | same behavior |
+| Chat tokens | Optional admin-set monthly limit per user, summed from input and output tokens for the current UTC month | Checked in the service before provider use; an already-running turn may overshoot |
+| Transcription minutes | Optional admin-set monthly limit per user for the current UTC month | Checked before dictation, memo upload and worker transcription; TTS and embeddings are excluded |
 
 ## Dependencies
 
@@ -100,3 +102,4 @@ HSTS is intentionally left to the TLS terminator, because the gateway only sees 
 - 9: `/api/docs` and `/api/v1/openapi.json` describe the API, which is public in the repository anyway. Operators who do not want it can block `/api/docs` in their reverse proxy.
 - 10: Redis and PostgreSQL are reachable only on the `internal` network. `config.py` defaults (`change-me`) exist for tests and are overridden by Compose, which refuses to start without generated values (`${VAR:?...}`).
 - Usage counters are written when a chat turn finishes or fails; a turn the client abandons mid-stream is not counted. Audio minutes are derived from the size of the constant-bitrate segments sent to the provider, so they are accurate to about a second per segment. Tokens are counted only when the provider reports them.
+- Monthly quotas use the same per-user RLS-scoped counters. Settings are instance-wide and only admins can read or change them; changes are audited. Quotas are soft limits: concurrent work may cross a limit after its initial check.

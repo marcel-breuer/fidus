@@ -12,6 +12,7 @@ export type AdminUsagePage = components['schemas']['AdminUsagePage'];
 export type AdminUserChange = components['schemas']['AdminUserUpdate'];
 export type RegistrationSetting = components['schemas']['RegistrationOut'];
 export type RegistrationMode = RegistrationSetting['mode'];
+export type AdminQuotas = components['schemas']['QuotasOut'];
 export const REGISTRATION_MODES: RegistrationMode[] = ['open', 'invite-only', 'closed'];
 
 const api = createApiClient(fetch, '');
@@ -111,6 +112,18 @@ export const setRegistrationMode = async (mode: RegistrationMode): Promise<Regis
 	const { data, response, error } = await api.PUT('/api/v1/admin/registration', { body: { mode } });
 	assertOk(response, error);
 	return data as RegistrationSetting;
+};
+
+export const getAdminQuotas = async (): Promise<AdminQuotas> => {
+	const { data, response, error } = await api.GET('/api/v1/admin/quotas');
+	assertOk(response, error);
+	return data as AdminQuotas;
+};
+
+export const setAdminQuotas = async (quotas: AdminQuotas): Promise<AdminQuotas> => {
+	const { data, response, error } = await api.PUT('/api/v1/admin/quotas', { body: quotas });
+	assertOk(response, error);
+	return data as AdminQuotas;
 };
 
 /** Message key explaining a refused user change; anything unexpected falls back to the generic error. */

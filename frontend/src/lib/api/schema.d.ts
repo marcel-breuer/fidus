@@ -106,6 +106,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/quotas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Quotas */
+        get: operations["get_quotas_api_v1_admin_quotas_get"];
+        /** Put Quotas */
+        put: operations["put_quotas_api_v1_admin_quotas_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/registration": {
         parameters: {
             query?: never;
@@ -1751,6 +1769,17 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /** MonthlyQuotaOut */
+        MonthlyQuotaOut: {
+            /** Monthly Token Limit */
+            monthly_token_limit: number | null;
+            /** Monthly Tokens Used */
+            monthly_tokens_used: number;
+            /** Monthly Transcription Minutes */
+            monthly_transcription_minutes: number | null;
+            /** Monthly Transcription Minutes Used */
+            monthly_transcription_minutes_used: number;
+        };
         /** NodeOut */
         NodeOut: {
             /**
@@ -1780,6 +1809,20 @@ export interface components {
             name?: string | null;
             /** Parent Id */
             parent_id?: string | null;
+        };
+        /** QuotasOut */
+        QuotasOut: {
+            /** Monthly Token Limit */
+            monthly_token_limit: number | null;
+            /** Monthly Transcription Minutes */
+            monthly_transcription_minutes: number | null;
+        };
+        /** QuotasUpdate */
+        QuotasUpdate: {
+            /** Monthly Token Limit */
+            monthly_token_limit?: number | null;
+            /** Monthly Transcription Minutes */
+            monthly_transcription_minutes?: number | null;
         };
         /** RegisterClient */
         RegisterClient: {
@@ -2065,6 +2108,7 @@ export interface components {
              * Format: date
              */
             end: string;
+            quotas: components["schemas"]["MonthlyQuotaOut"];
             /**
              * Start
              * Format: date
@@ -2307,6 +2351,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminModuleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_quotas_api_v1_admin_quotas_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotasOut"];
+                };
+            };
+        };
+    };
+    put_quotas_api_v1_admin_quotas_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotasUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotasOut"];
                 };
             };
             /** @description Validation Error */
@@ -3219,6 +3316,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description Per-user chat quota exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

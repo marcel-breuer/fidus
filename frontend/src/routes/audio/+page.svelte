@@ -41,14 +41,16 @@
 		UNSUPPORTED_TYPE: 'audio.unsupportedType',
 		FILE_TOO_LARGE: 'audio.tooLarge',
 		EMPTY_FILE: 'audio.emptyFile',
-		RATE_LIMITED: 'common.rateLimited'
+		RATE_LIMITED: 'common.rateLimited',
+		QUOTA_EXCEEDED: 'common.quotaExceeded'
 	};
 	const reasonKeys: Record<string, MessageKey> = {
 		AI_NOT_CONFIGURED: 'audio.reasonAiNotConfigured',
 		TRANSCRIPTION_FAILED: 'audio.reasonTranscriptionFailed',
 		EMPTY_TRANSCRIPT: 'audio.reasonEmptyTranscript',
 		CORRUPT_AUDIO: 'audio.reasonCorruptAudio',
-		FFMPEG_UNAVAILABLE: 'audio.reasonFfmpeg'
+		FFMPEG_UNAVAILABLE: 'audio.reasonFfmpeg',
+		QUOTA_EXCEEDED: 'common.quotaExceeded'
 	};
 
 	function messageFor(code: string): string {

@@ -46,6 +46,8 @@ async def test_admin_endpoints_reject_anonymous_and_member(client: httpx.AsyncCl
     anonymous = httpx.AsyncClient(transport=client._transport, base_url="http://test")
     assert (await anonymous.get("/api/v1/admin/users")).status_code == 401
     assert (await anonymous.get("/api/v1/admin/registration")).status_code == 401
+    assert (await anonymous.get("/api/v1/admin/quotas")).status_code == 401
+    assert (await anonymous.put("/api/v1/admin/quotas", json={})).status_code == 401
 
     await _login(client, "member@example.com")
     assert (await client.get("/api/v1/admin/users")).status_code == 403
@@ -54,7 +56,31 @@ async def test_admin_endpoints_reject_anonymous_and_member(client: httpx.AsyncCl
     assert patch.status_code == 403
     assert (await client.get("/api/v1/admin/registration")).status_code == 403
     assert (await client.put("/api/v1/admin/registration", json={"mode": "closed"})).status_code == 403
+    assert (await client.get("/api/v1/admin/quotas")).status_code == 403
+    assert (await client.put("/api/v1/admin/quotas", json={"monthly_token_limit": 10})).status_code == 403
     assert (await client.get("/api/v1/users/me")).json()["role"] == "member"
+
+
+async def test_admin_quotas_are_optional_and_changes_are_audited(
+    client: httpx.AsyncClient, owner_engine
+) -> None:
+    await _setup(client)
+    assert (await client.get("/api/v1/admin/quotas")).json() == {
+        "monthly_token_limit": None, "monthly_transcription_minutes": None,
+    }
+    saved = await client.put("/api/v1/admin/quotas", json={
+        "monthly_token_limit": 1000, "monthly_transcription_minutes": 12,
+    })
+    assert saved.status_code == 200 and saved.json() == {
+        "monthly_token_limit": 1000, "monthly_transcription_minutes": 12,
+    }
+    entries = await _audit(owner_engine, "admin.quotas.set")
+    assert len(entries) == 1 and entries[0]["actor"] == "admin"
+    assert entries[0]["details"] == {
+        "from": {"monthly_token_limit": None, "monthly_transcription_minutes": None},
+        "to": {"monthly_token_limit": 1000, "monthly_transcription_minutes": 12},
+    }
+    assert (await client.put("/api/v1/admin/quotas", json={"monthly_token_limit": 0})).status_code == 422
 
 
 async def test_admin_lists_users(client: httpx.AsyncClient) -> None:

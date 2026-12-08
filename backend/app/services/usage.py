@@ -3,6 +3,7 @@
 import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from math import ceil
 
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import UsageRecord, User
 from app.db.session import user_session
+from app.services import instance_settings
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,69 @@ MCP_CALLS = "mcp_calls"
 METRICS = (CHAT_REQUESTS, INPUT_TOKENS, OUTPUT_TOKENS, TRANSCRIPTION_SECONDS, EMBEDDING_CHUNKS, MCP_CALLS)
 MAX_DAYS = 90
 DEFAULT_DAYS = 30
+
+
+class QuotaExceeded(Exception):
+    def __init__(self, retry_after: int) -> None:
+        self.retry_after = retry_after
+        super().__init__("QUOTA_EXCEEDED")
+
+
+def _month_start(now: datetime) -> date:
+    return date(now.year, now.month, 1)
+
+
+def _next_month(now: datetime) -> datetime:
+    return datetime(now.year + (now.month == 12), now.month % 12 + 1, 1, tzinfo=UTC)
+
+
+async def monthly_amounts(
+    session: AsyncSession, user_id: str, now: datetime | None = None
+) -> tuple[int, int]:
+    current = (now or datetime.now(UTC)).astimezone(UTC)
+    rows = (await session.execute(
+        select(UsageRecord.metric, UsageRecord.quantity).where(
+            UsageRecord.user_id == user_id, UsageRecord.day >= _month_start(current),
+            UsageRecord.day <= current.date(),
+            UsageRecord.metric.in_((INPUT_TOKENS, OUTPUT_TOKENS, TRANSCRIPTION_SECONDS)),
+        )
+    )).all()
+    totals = {INPUT_TOKENS: 0, OUTPUT_TOKENS: 0, TRANSCRIPTION_SECONDS: 0}
+    for metric, quantity in rows:
+        totals[metric] += quantity
+    return totals[INPUT_TOKENS] + totals[OUTPUT_TOKENS], totals[TRANSCRIPTION_SECONDS]
+
+
+async def quota_status(
+    session: AsyncSession, user_id: str, now: datetime | None = None
+) -> dict[str, int | None]:
+    quotas = await instance_settings.get_quotas(session)
+    tokens, seconds = await monthly_amounts(session, user_id, now)
+    return {
+        "monthly_token_limit": quotas.monthly_token_limit,
+        "monthly_tokens_used": tokens,
+        "monthly_transcription_minutes": quotas.monthly_transcription_minutes,
+        "monthly_transcription_minutes_used": round(seconds / 60, 1),
+    }
+
+
+async def enforce_quota(
+    session: AsyncSession, user_id: str, metric: str, now: datetime | None = None
+) -> None:
+    current = (now or datetime.now(UTC)).astimezone(UTC)
+    quotas = await instance_settings.get_quotas(session)
+    limit = quotas.monthly_token_limit if metric == "tokens" else quotas.monthly_transcription_minutes
+    if limit is None:
+        return
+    tokens, seconds = await monthly_amounts(session, user_id, current)
+    used = tokens if metric == "tokens" else seconds / 60
+    if limit is not None and used >= limit:
+        raise QuotaExceeded(max(1, ceil((_next_month(current) - current).total_seconds())))
+
+
+async def enforce_user_quota(user_id: str, metric: str) -> None:
+    async with user_session(user_id) as session:
+        await enforce_quota(session, user_id, metric)
 
 
 async def add(session: AsyncSession, user_id: str, amounts: dict[str, int], day: date | None = None) -> None:

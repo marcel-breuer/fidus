@@ -22,6 +22,7 @@ from app.db.models import Conversation, Message, MessageAttachment, User
 from app.modules.guard import require_module
 from app.services import chat as chat_service
 from app.services import chat_attachments, chat_audio
+from app.services import usage
 from app.services import conversations as service
 from app.storage.base import Storage
 from app.storage.deps import get_storage
@@ -186,6 +187,12 @@ async def stream_message(
     )
     try:
         initial = await events.__anext__()
+    except usage.QuotaExceeded as exc:
+        await events.aclose()
+        raise HTTPException(
+            status_code=429, detail="QUOTA_EXCEEDED",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
     except chat_service.NotFound as exc:
         await events.aclose()
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND") from exc
@@ -217,6 +224,11 @@ async def transcribe_dictation(
         text = await chat_audio.transcribe_dictation(user.id, data, file.filename or "", provider, language)
         return DictationOut(text=text)
     except chat_audio.ChatAudioError as exc:
+        if exc.code == "QUOTA_EXCEEDED":
+            raise HTTPException(
+                status_code=429, detail=exc.code,
+                headers={"Retry-After": str(exc.retry_after or 1)},
+            ) from exc
         status = {
             "UNSUPPORTED_TYPE": 415, "FILE_TOO_LARGE": 413, "CLIP_TOO_LONG": 413,
             "EMPTY_FILE": 422, "EMPTY_TRANSCRIPT": 422, "INVALID_LANGUAGE": 422,
@@ -259,6 +271,7 @@ async def post_message_speech(
 
 @router.post(
     "/conversations/{conversation_id}/actions/{action_id}/continue",
+    responses={429: {"description": "Per-user chat quota exceeded"}},
     dependencies=[Depends(enforce_user_rate_limit("chat"))],
 )
 async def continue_after_action(
@@ -285,6 +298,12 @@ async def continue_after_action(
     )
     try:
         initial = await events.__anext__()
+    except usage.QuotaExceeded as exc:
+        await events.aclose()
+        raise HTTPException(
+            status_code=429, detail="QUOTA_EXCEEDED",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
     except chat_service.NotFound as exc:
         await events.aclose()
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND") from exc

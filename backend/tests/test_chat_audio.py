@@ -6,6 +6,7 @@ from app.ai.fakes import FakeTranscriptionProvider
 from app.db.models import Memo, UsageRecord, User
 from app.db.session import user_session
 from app.services import chat_audio
+from app.services import usage
 from app.services.conversations import add_message
 from app.services.transcription import ShortTranscription, TranscriptionError, transcribe_short_clip
 from tests.helpers import PASSWORD, register
@@ -104,6 +105,40 @@ async def test_dictation_is_synchronous_bounded_and_does_not_create_memo(
         files={"file": ("dictation.webm", WEBM, "audio/webm")},
     )
     assert denied.status_code == 404
+
+
+async def test_transcription_quota_blocks_dictation_and_memo_upload(
+    client: httpx.AsyncClient, memory_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner_id = await _login(client, "quota-audio@example.com")
+    conversation = (await client.post("/api/v1/conversations", json={})).json()
+    assert (await client.put(
+        "/api/v1/admin/quotas", json={"monthly_transcription_minutes": 1}
+    )).status_code == 200
+    async with user_session(owner_id) as session:
+        await usage.add(session, owner_id, {usage.TRANSCRIPTION_SECONDS: 60})
+
+    calls = 0
+
+    async def no_transcription(*args, **kwargs):  # type: ignore[no-untyped-def]
+        nonlocal calls
+        calls += 1
+        raise AssertionError("quota check must precede transcription")
+
+    monkeypatch.setattr(chat_audio, "transcribe_short_clip", no_transcription)
+
+    upload = await client.post(
+        "/api/v1/audio/memos", files={"file": ("voice.webm", WEBM, "audio/webm")}
+    )
+    dictation = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/dictation",
+        files={"file": ("voice.webm", WEBM, "audio/webm")},
+    )
+    assert upload.status_code == dictation.status_code == 429
+    assert upload.json()["detail"] == dictation.json()["detail"] == "QUOTA_EXCEEDED"
+    assert int(upload.headers["retry-after"]) > 0
+    assert memory_storage.objects == {}
+    assert calls == 0
 
 
 async def test_dictation_rejects_unsupported_oversize_and_invalid_language() -> None:

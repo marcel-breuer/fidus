@@ -8,6 +8,22 @@ type Page<T> = { items: T[]; next_cursor: string | null };
 
 const api = createApiClient(fetch, '');
 
+export class ChatRequestError extends Error {
+	constructor(readonly status: number, readonly code: string | null) {
+		super(`Chat request failed: ${status}`);
+	}
+}
+
+async function assertChatRequestOk(response: Response): Promise<void> {
+	if (response.ok) return;
+	let code: string | null = null;
+	try {
+		const body = await response.json() as { detail?: unknown };
+		if (typeof body.detail === 'string') code = body.detail;
+	} catch { /* The response may not contain JSON. */ }
+	throw new ChatRequestError(response.status, code);
+}
+
 function assertOk(response: Response): void {
 	if (!response.ok) throw new Error(`Chat request failed: ${response.status}`);
 }
@@ -97,7 +113,7 @@ export async function streamMessage(
 		body: JSON.stringify({ content, attachment_ids: attachmentIds }),
 		signal
 	});
-	if (!response.ok) throw new Error(`Chat request failed: ${response.status}`);
+	await assertChatRequestOk(response);
 	if (!response.body) throw new Error('Chat response has no stream');
 	const reader = response.body.getReader();
 	const decoder = new TextDecoder();
@@ -141,7 +157,7 @@ export async function transcribeDictation(conversationId: string, file: File): P
 	const response = await fetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}/dictation`, {
 		method: 'POST', headers: csrfHeaders(), body: form
 	});
-	assertOk(response);
+	await assertChatRequestOk(response);
 	return (await response.json() as { text: string }).text;
 }
 
@@ -161,7 +177,7 @@ export async function continueAfterAction(
 	const response = await fetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}/actions/${encodeURIComponent(actionId)}/continue`, {
 		method: 'POST', headers: csrfHeaders(), signal
 	});
-	if (!response.ok) throw new Error(`Chat continuation failed: ${response.status}`);
+	await assertChatRequestOk(response);
 	if (!response.body) throw new Error('Chat response has no stream');
 	const reader = response.body.getReader();
 	const decoder = new TextDecoder();

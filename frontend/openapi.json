@@ -1532,6 +1532,48 @@
         "title": "ModuleSettingUpdate",
         "type": "object"
       },
+      "MonthlyQuotaOut": {
+        "properties": {
+          "monthly_token_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Token Limit"
+          },
+          "monthly_tokens_used": {
+            "title": "Monthly Tokens Used",
+            "type": "integer"
+          },
+          "monthly_transcription_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Transcription Minutes"
+          },
+          "monthly_transcription_minutes_used": {
+            "title": "Monthly Transcription Minutes Used",
+            "type": "number"
+          }
+        },
+        "required": [
+          "monthly_token_limit",
+          "monthly_tokens_used",
+          "monthly_transcription_minutes",
+          "monthly_transcription_minutes_used"
+        ],
+        "title": "MonthlyQuotaOut",
+        "type": "object"
+      },
       "NodeOut": {
         "properties": {
           "created_at": {
@@ -1616,6 +1658,68 @@
           }
         },
         "title": "NodeUpdate",
+        "type": "object"
+      },
+      "QuotasOut": {
+        "properties": {
+          "monthly_token_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Token Limit"
+          },
+          "monthly_transcription_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Transcription Minutes"
+          }
+        },
+        "required": [
+          "monthly_token_limit",
+          "monthly_transcription_minutes"
+        ],
+        "title": "QuotasOut",
+        "type": "object"
+      },
+      "QuotasUpdate": {
+        "properties": {
+          "monthly_token_limit": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Token Limit"
+          },
+          "monthly_transcription_minutes": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Transcription Minutes"
+          }
+        },
+        "title": "QuotasUpdate",
         "type": "object"
       },
       "RegisterClient": {
@@ -2453,6 +2557,9 @@
             "title": "End",
             "type": "string"
           },
+          "quotas": {
+            "$ref": "#/components/schemas/MonthlyQuotaOut"
+          },
           "start": {
             "format": "date",
             "title": "Start",
@@ -2466,7 +2573,8 @@
           "start",
           "end",
           "totals",
-          "daily"
+          "daily",
+          "quotas"
         ],
         "title": "UsageOut",
         "type": "object"
@@ -2888,6 +2996,76 @@
           }
         ],
         "summary": "Put Admin Module",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/quotas": {
+      "get": {
+        "operationId": "get_quotas_api_v1_admin_quotas_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotasOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Get Quotas",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "put_quotas_api_v1_admin_quotas_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotasUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotasOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Put Quotas",
         "tags": [
           "admin"
         ]
@@ -4238,6 +4416,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Per-user chat quota exceeded"
           }
         },
         "security": [

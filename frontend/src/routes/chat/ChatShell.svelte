@@ -13,6 +13,7 @@
 		fetchMessageSpeech,
 		transcribeDictation,
 		continueAfterAction,
+		ChatRequestError,
 		type ChatMessage,
 		type Conversation,
 		type StreamEvent
@@ -62,6 +63,7 @@
 	let recording = $state(false);
 	let dictating = $state(false);
 	let dictationError = $state(false);
+	let dictationQuotaExceeded = $state(false);
 	let speechLoadingId = $state('');
 	let speechErrorId = $state('');
 	let recorder: MediaRecorder | null = null;
@@ -266,7 +268,8 @@
 		} catch (error) {
 			if (!(error instanceof DOMException && error.name === 'AbortError')) {
 				failed = true;
-				if (error instanceof Error && error.message.includes('429')) failedMessage = t('common.rateLimited');
+			if (error instanceof ChatRequestError && error.code === 'QUOTA_EXCEEDED') failedMessage = t('common.quotaExceeded');
+			else if (error instanceof Error && error.message.includes('429')) failedMessage = t('common.rateLimited');
 			}
 		} finally {
 			streaming = false;
@@ -308,6 +311,7 @@
 			return;
 		}
 		dictationError = false;
+		dictationQuotaExceeded = false;
 		dictating = true;
 		try {
 			if (!activeId) {
@@ -324,8 +328,9 @@
 			recorder.start();
 			recording = true;
 			recordingTimer = setTimeout(stopDictation, 59_000);
-		} catch {
+		} catch (error) {
 			dictationError = true;
+			dictationQuotaExceeded = error instanceof ChatRequestError && error.code === 'QUOTA_EXCEEDED';
 			dictating = false;
 			releaseRecordingStream();
 		}
@@ -395,7 +400,12 @@
 				await continueAfterAction(activeId, action.id, controller.signal, handleEvent);
 				conversations = await listConversations();
 			}
-		} catch { actionFailed = true; }
+		} catch (error) {
+			if (error instanceof ChatRequestError && error.code === 'QUOTA_EXCEEDED') {
+				failed = true;
+				failedMessage = t('common.quotaExceeded');
+			} else actionFailed = true;
+		}
 		finally { busyId = ''; streaming = false; controller = null; }
 	}
 
@@ -537,7 +547,7 @@
 			<Label class="sr-only" for="chat-composer">{t('chat.composer')}</Label>
 			<Textarea id="chat-composer" bind:ref={composer} bind:value={draft} class="field-sizing-fixed min-h-0 resize-y" rows={3} maxlength={MAX_CHAT_MESSAGE_LENGTH} placeholder={t('chat.placeholder')} disabled={streaming} onkeydown={composerKeydown} oninput={composerInput} />
 			{#if transcriptShortened}<p class="m-0 text-muted-foreground" role="status">{t('chat.transcriptShortened')}</p>{/if}
-			{#if dictationError}{@render failure(t('chat.dictationError'))}{/if}
+			{#if dictationError}{@render failure(t(dictationQuotaExceeded ? 'common.quotaExceeded' : 'chat.dictationError'))}{/if}
 			<Label for="chat-attachments">{t('chat.attachments')}</Label>
 			<Input id="chat-attachments" type="file" accept=".pdf,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" multiple disabled={streaming} onchange={(event) => {
 				const selected = Array.from(event.currentTarget.files ?? []);

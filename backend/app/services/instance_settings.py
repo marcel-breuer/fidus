@@ -1,5 +1,7 @@
 """Instance-wide settings that override environment defaults at runtime."""
 
+import json
+from dataclasses import dataclass
 from typing import get_args
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +12,13 @@ from app.services import audit
 
 _REGISTRATION_KEY = "registration_mode"
 _MODES: tuple[str, ...] = get_args(RegistrationMode)
+_QUOTAS_KEY = "monthly_quotas"
+
+
+@dataclass(frozen=True)
+class MonthlyQuotas:
+    monthly_token_limit: int | None = None
+    monthly_transcription_minutes: int | None = None
 
 
 class InvalidRegistrationModeError(ValueError):
@@ -26,6 +35,39 @@ async def get_registration_mode(session: AsyncSession) -> RegistrationMode:
 
 async def has_registration_override(session: AsyncSession) -> bool:
     return await session.get(InstanceSetting, _REGISTRATION_KEY) is not None
+
+
+async def get_quotas(session: AsyncSession) -> MonthlyQuotas:
+    row = await session.get(InstanceSetting, _QUOTAS_KEY)
+    if row is None:
+        return MonthlyQuotas()
+    try:
+        values = json.loads(row.value)
+        return MonthlyQuotas(**values)
+    except (TypeError, ValueError):
+        return MonthlyQuotas()
+
+
+async def set_quotas(
+    session: AsyncSession, admin: User, quotas: MonthlyQuotas
+) -> MonthlyQuotas:
+    if not admin.is_superuser or not admin.is_active:
+        raise PermissionError("ADMIN_REQUIRED")
+    previous = await get_quotas(session)
+    row = await session.get(InstanceSetting, _QUOTAS_KEY)
+    if row is None:
+        session.add(InstanceSetting(
+            key=_QUOTAS_KEY, value=json.dumps(quotas.__dict__), updated_by=admin.id
+        ))
+    else:
+        row.value = json.dumps(quotas.__dict__)
+        row.updated_by = admin.id
+    if previous != quotas:
+        await audit.record(
+            session, admin, "admin.quotas.set", "instance_setting", _QUOTAS_KEY,
+            {"from": previous.__dict__, "to": quotas.__dict__}, actor="admin",
+        )
+    return quotas
 
 
 async def set_registration_mode(

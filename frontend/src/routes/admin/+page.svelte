@@ -6,6 +6,7 @@
 		createInvitation,
 		getAdminAudit,
 		getAdminModules,
+		getAdminQuotas,
 		getAdminUsage,
 		getAdminUsers,
 		getInvitations,
@@ -14,10 +15,12 @@
 		revokeInvitation,
 		setModuleEnabled,
 		setRegistrationMode,
+		setAdminQuotas,
 		updateAdminUser,
 		userChangeErrorKey,
 		type AdminInvitation,
 		type AdminModule,
+		type AdminQuotas,
 		type AdminUser,
 		type CreatedInvitation,
 		type RegistrationMode,
@@ -56,6 +59,10 @@
 	let usageFailed = $state(false);
 	let registration = $state<RegistrationSetting | null>(null);
 	let registrationSaved = $state(false);
+	let quotas = $state<AdminQuotas | null>(null);
+	let tokenLimit = $state('');
+	let transcriptionLimit = $state('');
+	let quotasSaved = $state(false);
 	let userError = $state<MessageKey | ''>('');
 	let loading = $state(true);
 	let busyKey = $state('');
@@ -70,18 +77,22 @@
 		loading = true;
 		errorMessage = false;
 		try {
-			const [loadedModules, loadedInvitations, loadedUsers, loadedRegistration, loadedAudit] = await Promise.all([
+			const [loadedModules, loadedInvitations, loadedUsers, loadedRegistration, loadedAudit, loadedQuotas] = await Promise.all([
 				getAdminModules(),
 				getInvitations(),
 				getAdminUsers(userQuery),
 				getRegistration(),
-				getAdminAudit()
+				getAdminAudit(),
+				getAdminQuotas()
 			]);
 			modules = loadedModules;
 			invitations = loadedInvitations;
 			users = loadedUsers.items;
 			userCursor = loadedUsers.next_cursor;
 			registration = loadedRegistration;
+			quotas = loadedQuotas;
+			tokenLimit = loadedQuotas.monthly_token_limit?.toString() ?? '';
+			transcriptionLimit = loadedQuotas.monthly_transcription_minutes?.toString() ?? '';
 			auditEntries = loadedAudit.items;
 			auditCursor = loadedAudit.next_cursor;
 		} catch {
@@ -189,6 +200,24 @@
 		}
 	}
 
+	async function saveQuotas(event: SubmitEvent) {
+		event.preventDefault();
+		busyKey = 'quotas';
+		errorMessage = false;
+		quotasSaved = false;
+		try {
+			quotas = await setAdminQuotas({
+				monthly_token_limit: tokenLimit ? Number(tokenLimit) : null,
+				monthly_transcription_minutes: transcriptionLimit ? Number(transcriptionLimit) : null
+			});
+			quotasSaved = true;
+		} catch {
+			errorMessage = true;
+		} finally {
+			busyKey = '';
+		}
+	}
+
 	async function toggleModule(module: AdminModule, enabled: boolean) {
 		busyKey = module.key;
 		errorMessage = false;
@@ -277,6 +306,33 @@
 				</RadioGroup>
 				<p class="text-sm text-muted-foreground">{t('admin.registration.default', { mode: t(`admin.registration.mode.${registration.default}`) })}</p>
 				<p class="text-sm text-muted-foreground" role="status">{registrationSaved ? t('admin.registration.saved') : ''}</p>
+			{/if}
+		</CardContent>
+	</Card>
+
+	<Card class="min-w-0" role="region" aria-labelledby="quotas-title">
+		<CardHeader>
+			<CardTitle><h2 id="quotas-title" class="text-lg font-semibold">{t('admin.quotas.title')}</h2></CardTitle>
+		</CardHeader>
+		<CardContent class="gap-4">
+			<p class="text-sm text-muted-foreground">{t('admin.quotas.description')}</p>
+			{#if loading}
+				<p>{t('common.loading')}</p>
+			{:else if quotas}
+				<form class="grid gap-3 sm:grid-cols-2" onsubmit={saveQuotas}>
+					<div class="grid gap-1.5">
+						<Label for="monthly-token-limit">{t('admin.quotas.tokens')}</Label>
+						<Input id="monthly-token-limit" type="number" min="1" step="1" bind:value={tokenLimit} />
+					</div>
+					<div class="grid gap-1.5">
+						<Label for="monthly-transcription-limit">{t('admin.quotas.transcription')}</Label>
+						<Input id="monthly-transcription-limit" type="number" min="1" step="1" bind:value={transcriptionLimit} />
+					</div>
+					<div class="flex flex-wrap items-center gap-3 sm:col-span-2">
+						<Button type="submit" disabled={busyKey === 'quotas'}>{t('admin.quotas.save')}</Button>
+						<p class="text-sm text-muted-foreground" role="status">{quotasSaved ? t('admin.quotas.saved') : ''}</p>
+					</div>
+				</form>
 			{/if}
 		</CardContent>
 	</Card>
