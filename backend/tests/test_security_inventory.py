@@ -23,6 +23,7 @@ REVIEWED_DEFINER_FUNCTIONS = {
     "admin_list_audit_entries": "p_before_created_at timestamp with time zone, p_before_id text, p_row_limit integer",
     "admin_list_invitations": "",
     "admin_revoke_invitation": "p_invitation_id text",
+    "admin_list_usage": "p_days integer, p_after_email text, p_row_limit integer",
     "authenticate_api_token": "p_token_hash text",
     "authenticate_oauth_access": "p_token_hash text, p_resource text",
     "oauth_lookup_code": "p_hash text",

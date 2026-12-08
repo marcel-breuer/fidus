@@ -124,6 +124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Admin Usage */
+        get: operations["get_admin_usage_api_v1_admin_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -1233,6 +1250,30 @@ export interface components {
             /** Name Key */
             name_key: string;
         };
+        /** AdminUsageOut */
+        AdminUsageOut: {
+            /** Chat Requests */
+            chat_requests: number;
+            /** Email */
+            email: string;
+            /** Embedding Chunks */
+            embedding_chunks: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Mcp Calls */
+            mcp_calls: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Transcription Seconds */
+            transcription_seconds: number;
+        };
+        /** AdminUsagePage */
+        AdminUsagePage: {
+            /** Items */
+            items: components["schemas"]["AdminUsageOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** AdminUserOut */
         AdminUserOut: {
             /**
@@ -2292,6 +2333,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegistrationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_admin_usage_api_v1_admin_usage_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUsagePage"];
                 };
             };
             /** @description Validation Error */

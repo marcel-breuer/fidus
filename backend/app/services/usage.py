@@ -4,7 +4,7 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -82,3 +82,16 @@ async def summary(
         totals[row.metric] += row.quantity
         by_day.setdefault(row.day, dict.fromkeys(METRICS, 0))[row.metric] = row.quantity
     return UsageSummary(start, end, totals, [UsageDay(d, by_day[d]) for d in sorted(by_day, reverse=True)])
+
+
+async def admin_summary(
+    session: AsyncSession, admin_user: User, *, days: int, after_email: str | None, limit: int
+) -> list[dict[str, object]]:
+    """List aggregate counters across users through the reviewed admin-only database function."""
+    if not admin_user.is_superuser or not admin_user.is_active:
+        raise PermissionError("ADMIN_REQUIRED")
+    result = await session.execute(
+        text("SELECT * FROM admin_list_usage(:days, :after_email, :row_limit)"),
+        {"days": days, "after_email": after_email, "row_limit": limit},
+    )
+    return [dict(row) for row in result.mappings()]

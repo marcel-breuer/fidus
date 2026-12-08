@@ -8,6 +8,7 @@ export type CreatedInvitation = AdminInvitation & { token: string };
 export type AdminUser = components['schemas']['AdminUserOut'];
 export type AdminUsersPage = components['schemas']['AdminUsersPage'];
 export type AdminAuditPage = components['schemas']['AdminAuditPage'];
+export type AdminUsagePage = components['schemas']['AdminUsagePage'];
 export type AdminUserChange = components['schemas']['AdminUserUpdate'];
 export type RegistrationSetting = components['schemas']['RegistrationOut'];
 export type RegistrationMode = RegistrationSetting['mode'];
@@ -81,6 +82,14 @@ export const getAdminAudit = async (cursor?: string): Promise<AdminAuditPage> =>
  });
  assertOk(response, error);
  return data as AdminAuditPage;
+};
+
+export const getAdminUsage = async (days = 30, cursor?: string): Promise<AdminUsagePage> => {
+	const { data, response, error } = await api.GET('/api/v1/admin/usage', {
+		params: { query: { days, ...(cursor ? { cursor } : {}) } }
+	});
+	assertOk(response, error);
+	return data as AdminUsagePage;
 };
 
 export const updateAdminUser = async (id: string, change: AdminUserChange): Promise<AdminUser> => {
