@@ -18,6 +18,7 @@
 		type StreamEvent
 	} from '#lib/api/chat.ts';
 	import { pickRecorderFormat } from '#lib/api/audio.ts';
+	import { MAX_CHAT_MESSAGE_LENGTH, takeTranscriptPrefill } from '#lib/chat-transcript.ts';
 	import { actionSummary, decideAction, fileSourceHref, listActions, parseSources, safeHref, type AgentAction } from '#lib/api/agent.ts';
 	import { renderMarkdown } from '#lib/markdown.ts';
 	import { getT } from '#lib/i18n/context.ts';
@@ -38,6 +39,7 @@
 	let messages = $state<DisplayMessage[]>([]);
 	let activeId = $state<string | null>(untrack(() => conversationId));
 	let draft = $state('');
+	let transcriptShortened = $state(false);
 	let attachmentFiles = $state<File[]>([]);
 	let uploadedAttachmentIds = $state<(string | null)[]>([]);
 	let loading = $state(true);
@@ -68,7 +70,17 @@
 	let recordingTimer: ReturnType<typeof setTimeout> | null = null;
 	let initialId = untrack(() => conversationId);
 
-	onMount(() => { void load(); });
+	onMount(() => {
+		try {
+			const prefill = takeTranscriptPrefill(sessionStorage);
+			if (prefill) {
+				draft = prefill.text;
+				transcriptShortened = prefill.shortened;
+				void tick().then(() => composer?.focus());
+			}
+		} catch { /* Storage may be unavailable in restricted browser contexts. */ }
+		void load();
+	});
 	onDestroy(() => {
 		if (recordingTimer) clearTimeout(recordingTimer);
 		if (recorder) {
@@ -515,7 +527,8 @@
 			{#if toolFailed && !streaming}<p class="mx-1 mt-0 mb-1 text-[0.78rem] text-muted-foreground" role="status">{t('chat.toolError', { tool: toolLabel(toolFailed) })}</p>{/if}
 			{#if activeTool}<p class="mx-1 mt-0 mb-1 text-[0.78rem] text-muted-foreground" role="status">{t('chat.toolRunning', { tool: toolLabel(activeTool) })}</p>{/if}
 			<Label class="sr-only" for="chat-composer">{t('chat.composer')}</Label>
-			<Textarea id="chat-composer" bind:ref={composer} bind:value={draft} class="field-sizing-fixed min-h-0 resize-y" rows={3} maxlength={20000} placeholder={t('chat.placeholder')} disabled={streaming} onkeydown={composerKeydown} />
+			<Textarea id="chat-composer" bind:ref={composer} bind:value={draft} class="field-sizing-fixed min-h-0 resize-y" rows={3} maxlength={MAX_CHAT_MESSAGE_LENGTH} placeholder={t('chat.placeholder')} disabled={streaming} onkeydown={composerKeydown} />
+			{#if transcriptShortened}<p class="m-0 text-muted-foreground" role="status">{t('chat.transcriptShortened')}</p>{/if}
 			{#if dictationError}{@render failure(t('chat.dictationError'))}{/if}
 			<Label for="chat-attachments">{t('chat.attachments')}</Label>
 			<Input id="chat-attachments" type="file" accept=".pdf,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" multiple disabled={streaming} onchange={(event) => {

@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { storeTranscriptPrefill } from '#lib/chat-transcript.ts';
 	import {
 		deleteMemo, fetchSpeech, formatDuration, getMemo, isActive, listMemos, pickRecorderFormat,
 		retryMemo, uploadMemo, validateAudio, type Memo, type MemoDetail
@@ -188,6 +190,21 @@
 		}
 	}
 	let pendingDelete = $state<Memo | null>(null);
+	let openingChat = $state<string | null>(null);
+
+	async function openTranscriptInChat(memo: Memo) {
+		openingChat = memo.id;
+		try {
+			const detail = await getMemo(memo.id);
+			if (detail.transcript === null) throw new Error('TRANSCRIPT_UNAVAILABLE');
+			storeTranscriptPrefill(sessionStorage, detail.transcript);
+			await goto('/chat');
+		} catch {
+			error = t('audio.error');
+		} finally {
+			openingChat = null;
+		}
+	}
 </script>
 
 <svelte:head><title>{t('audio.title')} · {t('app.name')}</title></svelte:head>
@@ -235,6 +252,9 @@
 					{/if}
 					<div class="flex flex-wrap gap-2">
 						{#if memo.status === 'ready'}
+							<Button type="button" variant="outline" onclick={() => void openTranscriptInChat(memo)} disabled={openingChat !== null}>
+								{openingChat === memo.id ? t('audio.openingChat') : t('audio.useInChat')}
+							</Button>
 							<Button type="button" variant="outline" onclick={() => readAloud(memo)} disabled={speech[memo.id] !== undefined}>
 								{speech[memo.id]?.state === 'loading' ? t('audio.readingAloud') : t('audio.readAloud')}
 							</Button>
