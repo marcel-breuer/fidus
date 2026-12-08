@@ -145,6 +145,7 @@ async def run_chat_turn(
         conversation = await conversations.get_conversation(session, user, conversation_id)
         if conversation is None:
             raise NotFound
+        await usage.enforce_quota(session, user.id, "tokens", current_time)
         stored = None if decision_notice else await conversations.add_message(
             session, user, conversation_id, "user", user_text
         )

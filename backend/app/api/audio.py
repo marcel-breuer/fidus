@@ -62,6 +62,11 @@ def _out(memo: Memo, document: Document | None) -> MemoOut:
 
 
 def _error(exc: AudioError) -> HTTPException:
+    if exc.code == "QUOTA_EXCEEDED":
+        return HTTPException(
+            status_code=429, detail=exc.code,
+            headers={"Retry-After": str(exc.retry_after or 1)},
+        )
     status = {
         "UNSUPPORTED_TYPE": 415,
         "EMPTY_FILE": 422,

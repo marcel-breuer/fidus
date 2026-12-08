@@ -38,11 +38,19 @@ class UsageDayOut(UsageAmounts):
     day: date
 
 
+class MonthlyQuotaOut(BaseModel):
+    monthly_token_limit: int | None
+    monthly_tokens_used: int
+    monthly_transcription_minutes: int | None
+    monthly_transcription_minutes_used: float
+
+
 class UsageOut(BaseModel):
     start: date
     end: date
     totals: UsageAmounts
     daily: list[UsageDayOut]
+    quotas: MonthlyQuotaOut
 
 
 @router.get("/usage", response_model=UsageOut)
@@ -52,6 +60,7 @@ async def get_usage(
     session: AsyncSession = Depends(get_user_scoped_session),
 ) -> UsageOut:
     result = await usage.summary(session, user, days)
+    quotas = await usage.quota_status(session, user.id)
     return UsageOut(
         start=result.start,
         end=result.end,
@@ -60,4 +69,5 @@ async def get_usage(
             UsageDayOut(day=item.day, **UsageAmounts.from_metrics(item.amounts).model_dump())
             for item in result.days
         ],
+        quotas=MonthlyQuotaOut(**quotas),
     )

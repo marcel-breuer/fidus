@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_user_scoped_session
@@ -84,6 +84,16 @@ class RegistrationOut(BaseModel):
 
 class RegistrationUpdate(BaseModel):
     mode: RegistrationMode
+
+
+class QuotasOut(BaseModel):
+    monthly_token_limit: int | None
+    monthly_transcription_minutes: int | None
+
+
+class QuotasUpdate(QuotasOut):
+    monthly_token_limit: int | None = Field(default=None, ge=1)
+    monthly_transcription_minutes: int | None = Field(default=None, ge=1)
 
 
 def _user_out(user: User) -> AdminUserOut:
@@ -209,3 +219,25 @@ async def put_registration(
 ) -> RegistrationOut:
     await instance_settings.set_registration_mode(session, admin, body.mode)
     return await _registration_out(session)
+
+
+@router.get("/quotas", response_model=QuotasOut)
+async def get_quotas(
+    _admin: User = Depends(current_admin),
+    session: AsyncSession = Depends(get_user_scoped_session),
+) -> QuotasOut:
+    return QuotasOut(**(await instance_settings.get_quotas(session)).__dict__)
+
+
+@router.put("/quotas", response_model=QuotasOut)
+async def put_quotas(
+    body: QuotasUpdate,
+    admin: User = Depends(current_admin),
+    session: AsyncSession = Depends(get_user_scoped_session),
+) -> QuotasOut:
+    try:
+        quotas = instance_settings.MonthlyQuotas(**body.model_dump())
+        await instance_settings.set_quotas(session, admin, quotas)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="ADMIN_REQUIRED") from exc
+    return QuotasOut(**quotas.__dict__)

@@ -16,6 +16,7 @@ from app.services.audio_formats import matches_signature as _matches_signature
 from app.services.extraction import chunk_text
 from app.services.speech import MAX_SPEECH_CHARS, SPEECH_CHUNK_CHARS
 from app.services.speech import join_wav as _join_wav
+from app.services import usage
 from app.storage.base import Storage, StorageTooLarge
 
 logger = logging.getLogger(__name__)
@@ -23,8 +24,9 @@ logger = logging.getLogger(__name__)
 MAX_MEMO_BYTES = 100 * 1024 * 1024
 
 class AudioError(Exception):
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, retry_after: int | None = None) -> None:
         self.code = code
+        self.retry_after = retry_after
         super().__init__(code)
 
 
@@ -47,6 +49,10 @@ async def create_memo(
     title: str | None = None,
     language: str | None = None,
 ) -> Memo:
+    try:
+        await usage.enforce_quota(session, user.id, "transcription")
+    except usage.QuotaExceeded as exc:
+        raise AudioError("QUOTA_EXCEEDED", exc.retry_after) from exc
     name = _clean(filename.replace("\\", "/").split("/")[-1], 255)
     extension = ("." + name.rsplit(".", 1)[-1]).lower() if "." in name else ""
     if extension not in _TYPES:

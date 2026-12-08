@@ -10,6 +10,7 @@ from app.db.models import Conversation, Message, User
 from app.db.session import user_session
 from app.services import chat
 from app.services.conversations import add_message, create_conversation
+from app.services import usage
 from tests.helpers import login, register
 
 
@@ -123,6 +124,25 @@ async def test_chat_history_budget_keeps_newest_messages(client: httpx.AsyncClie
         ("assistant", "old"),
         ("user", "newest"),
     ]
+
+
+async def test_chat_quota_blocks_before_message_or_provider_call(
+    client: httpx.AsyncClient, chat_provider: FakeChatProvider
+) -> None:
+    created = (await register(client, "quota-chat@example.com")).json()
+    await _login(client, "quota-chat@example.com")
+    conversation_id = await _conversation(client)
+    assert (await client.put("/api/v1/admin/quotas", json={"monthly_token_limit": 6})).status_code == 200
+    async with user_session(created["id"]) as session:
+        await usage.add(session, created["id"], {usage.INPUT_TOKENS: 6})
+
+    response = await client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/stream", json={"content": "Blocked"}
+    )
+    assert response.status_code == 429 and response.json()["detail"] == "QUOTA_EXCEEDED"
+    assert int(response.headers["retry-after"]) > 0
+    assert chat_provider.requests == []
+    assert (await client.get(f"/api/v1/conversations/{conversation_id}/messages")).json()["items"] == []
 
 
 async def test_provider_error_keeps_only_user_message(

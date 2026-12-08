@@ -183,6 +183,12 @@ async def process_memo(
         )
         has_transcript = existing is not None and bool(existing.content)
         if not has_transcript:
+            try:
+                await usage.enforce_quota(session, user_id, "transcription")
+            except usage.QuotaExceeded:
+                memo.status = "failed"
+                memo.error_code = "QUOTA_EXCEEDED"
+                return
             memo.status = "transcribing"
             memo.error_code = None
         audio_key, extension, language = memo.audio_key, _extension(memo.mime_type), memo.language

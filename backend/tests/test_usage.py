@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -6,9 +6,9 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.ai.fakes import FakeEmbeddingProvider, FakeTranscriptionProvider
-from app.db.models import Document, UsageRecord, User
+from app.db.models import Document, Memo, UsageRecord, User
 from app.db.session import system_session, user_session
-from app.services import usage
+from app.services import instance_settings, usage
 from app.services.transcription import SEGMENT_BITRATE, process_memo
 from app.worker.tasks import process_index_document
 from tests.helpers import PASSWORD, register
@@ -43,6 +43,10 @@ async def test_empty_usage_is_all_zero(client: httpx.AsyncClient) -> None:
         "chat_requests": 0, "input_tokens": 0, "output_tokens": 0,
         "transcription_minutes": 0.0, "embedding_chunks": 0, "mcp_calls": 0,
     }
+    assert body["quotas"] == {
+        "monthly_token_limit": None, "monthly_tokens_used": 0,
+        "monthly_transcription_minutes": None, "monthly_transcription_minutes_used": 0.0,
+    }
 
 
 async def test_days_parameter_is_validated(client: httpx.AsyncClient) -> None:
@@ -75,6 +79,34 @@ async def test_usage_is_scoped_to_the_user(client: httpx.AsyncClient) -> None:
     client.cookies.clear()
     await _login(client, "usage-b@example.com")
     assert (await _totals(client))["chat_requests"] == 0
+
+
+async def test_quota_usage_is_user_scoped_and_resets_at_utc_month_boundary(
+    client: httpx.AsyncClient
+) -> None:
+    owner_id = await _login(client, "quota-month-owner@example.com")
+    other_id = await _login(client, "quota-month-other@example.com")
+    month_end = date(2026, 3, 31)
+    before_boundary = datetime(2026, 3, 31, 23, 59, 59, tzinfo=UTC)
+    async with user_session(owner_id) as session:
+        admin = await session.get(User, owner_id)
+        assert admin is not None
+        await instance_settings.set_quotas(
+            session, admin, instance_settings.MonthlyQuotas(monthly_token_limit=10)
+        )
+    async with user_session(other_id) as session:
+        await usage.add(session, other_id, {usage.INPUT_TOKENS: 10}, day=month_end)
+        with pytest.raises(usage.QuotaExceeded) as caught:
+            await usage.enforce_quota(session, other_id, "tokens", before_boundary)
+        assert caught.value.retry_after == 1
+    async with user_session(owner_id) as session:
+        await usage.enforce_quota(session, owner_id, "tokens", before_boundary)
+    async with user_session(owner_id) as session:
+        await usage.add(session, owner_id, {usage.INPUT_TOKENS: 10}, day=month_end)
+    async with user_session(owner_id) as session:
+        with pytest.raises(usage.QuotaExceeded):
+            await usage.enforce_quota(session, owner_id, "tokens", before_boundary)
+        await usage.enforce_quota(session, owner_id, "tokens", datetime(2026, 4, 1, tzinfo=UTC))
 
 
 async def test_row_level_security_hides_other_users_counters(client: httpx.AsyncClient) -> None:
@@ -144,6 +176,30 @@ async def test_transcription_counts_audio_minutes(client: httpx.AsyncClient, mem
     totals = await _totals(client)
     assert totals["transcription_minutes"] == 1.5
     assert totals["embedding_chunks"] == 1
+
+
+async def test_worker_fails_memo_at_transcription_quota_without_provider_call(
+    client: httpx.AsyncClient, memory_storage
+) -> None:
+    user_id = await _login(client, "quota-worker@example.com")
+    upload = await client.post(
+        "/api/v1/audio/memos", files={"file": ("voice.webm", WEBM, "audio/webm")}
+    )
+    assert upload.status_code == 201
+    memo_id = upload.json()["id"]
+    async with user_session(user_id) as session:
+        user = await session.get(User, user_id)
+        assert user is not None
+        await instance_settings.set_quotas(
+            session, user, instance_settings.MonthlyQuotas(monthly_transcription_minutes=1)
+        )
+        await usage.add(session, user_id, {usage.TRANSCRIPTION_SECONDS: 60})
+    transcriber = FakeTranscriptionProvider(["must not be called"])
+    await process_memo(user_id, memo_id, memory_storage, transcriber, FakeEmbeddingProvider())
+    async with user_session(user_id) as session:
+        memo = await session.get(Memo, memo_id)
+        assert memo is not None and memo.status == "failed" and memo.error_code == "QUOTA_EXCEEDED"
+    assert transcriber.calls == []
 
 
 async def test_mcp_tool_calls_are_counted(client: httpx.AsyncClient) -> None:

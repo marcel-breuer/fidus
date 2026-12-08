@@ -22,8 +22,9 @@ MAX_DICTATION_SECONDS = 60
 
 
 class ChatAudioError(Exception):
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, retry_after: int | None = None) -> None:
         self.code = code
+        self.retry_after = retry_after
         super().__init__(code)
 
 
@@ -95,6 +96,7 @@ async def transcribe_dictation(
     if language is not None and not (language.isalpha() and 2 <= len(language) <= 3):
         raise ChatAudioError("INVALID_LANGUAGE")
     try:
+        await usage.enforce_user_quota(user_id, "transcription")
         result = await transcribe_short_clip(
             data, filename, transcriber, MAX_DICTATION_SECONDS, language.lower() if language else None
         )
@@ -102,6 +104,8 @@ async def transcribe_dictation(
         return result.text
     except TranscriptionError as exc:
         raise ChatAudioError(exc.code) from exc
+    except usage.QuotaExceeded as exc:
+        raise ChatAudioError("QUOTA_EXCEEDED", exc.retry_after) from exc
 
 
 async def ensure_conversation_access(

@@ -80,6 +80,30 @@
 		</CardContent>
 	</Card>
 
+	{#if usage && (usage.quotas.monthly_token_limit !== null || usage.quotas.monthly_transcription_minutes !== null)}
+		<Card class="min-w-0" role="region" aria-labelledby="quota-title">
+			<CardHeader>
+				<CardTitle><h2 id="quota-title" class="text-lg font-semibold">{t('usage.quota.title')}</h2></CardTitle>
+			</CardHeader>
+			<CardContent>
+				<ul class="m-0 grid list-none gap-2 p-0">
+					{#if usage.quotas.monthly_token_limit !== null}
+						<li>{t('usage.quota.tokens', {
+							used: formatAmount(locale, 'input_tokens', usage.quotas.monthly_tokens_used),
+							limit: formatAmount(locale, 'input_tokens', usage.quotas.monthly_token_limit)
+						})}</li>
+					{/if}
+					{#if usage.quotas.monthly_transcription_minutes !== null}
+						<li>{t('usage.quota.transcription', {
+							used: formatAmount(locale, 'transcription_minutes', usage.quotas.monthly_transcription_minutes_used),
+							limit: formatAmount(locale, 'transcription_minutes', usage.quotas.monthly_transcription_minutes)
+						})}</li>
+					{/if}
+				</ul>
+			</CardContent>
+		</Card>
+	{/if}
+
 	{#if usage}
 		<Card class="min-w-0" role="region" aria-labelledby="daily-title">
 			<CardHeader>

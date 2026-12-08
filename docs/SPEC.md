@@ -18,7 +18,7 @@ Fidus is an open-source (MIT), self-hostable personal assistant: a chat interfac
 | License | MIT |
 | Deployment | Docker Compose only (gateway, frontend, backend, worker, scheduler, db, redis); local via `./start.sh` or on an own server or web hosting behind TLS |
 | Registration | Open by default after the first admin; invite-only uses admin-created, single-use invitations managed in the admin screen and API; closed rejects further registrations |
-| Usage | Chat requests, tokens, transcription minutes, embedded chunks and MCP calls are recorded per user and day and displayed to the user; active admins also see bounded per-user aggregate totals in the admin screen; storage is not counted; no quota enforcement in the MVP |
+| Usage | Chat requests, tokens, transcription minutes, embedded chunks and MCP calls are recorded per user and day and displayed to the user; active admins also see bounded per-user aggregate totals in the admin screen. Optional admin-set instance-wide monthly token and transcription-minute quotas apply per user and UTC calendar month; storage is not counted. |
 | Clients | Web UI first; native apps (macOS, iOS, iPadOS, Windows) later as API clients |
 | Integrations | Versioned REST API (`/api/v1`) and an MCP server (`/mcp`) over the same service layer |
 | Architecture | See [architecture/overview.md](architecture/overview.md) |
@@ -76,6 +76,7 @@ Stage 1 (`Refs #19`) implements the user-facing file tree, local volume storage,
 - Admins view cursor-paginated instance audit metadata from `/admin`; audit rows remain owner-scoped in RLS and the view is exposed only through reviewed admin-checked database functions
 - Admins view per-user usage totals for a selected 7, 30 or 90 day period, measured by UTC dates; the reviewed database function returns only email and aggregated counters, with opaque base64url email cursors
 - Admins change the registration mode (open, invite-only, closed) at runtime; it overrides `REGISTRATION_MODE`, which stays the default
+- Admins set optional monthly chat-token and transcription-minute limits per user; a reached limit returns HTTP 429 before provider use
 - Administrative actions are recorded in the audit log
 
 ## Out of scope for the MVP
@@ -86,4 +87,4 @@ Stage 1 (`Refs #19`) implements the user-facing file tree, local volume storage,
 
 ## Open points
 - Exact model IDs: verify against current OpenAI documentation when implementing
-- Usage limits per user for a hosted service (token and audio-minute budgets) and storage counters
+- Storage counters
