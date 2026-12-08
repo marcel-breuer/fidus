@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.5.0](https://github.com/marcel-breuer/fidus/compare/v1.4.0...v1.5.0) (2026-12-08)
+
+
+### Features
+
+* **admin:** add instance usage overview ([4d3beeb](https://github.com/marcel-breuer/fidus/commit/4d3beeb46189f8ab5bba4ccbbbf99948df29518d))
+* **admin:** instance usage overview ([6bed38b](https://github.com/marcel-breuer/fidus/commit/6bed38be6ebe2a85e618af94a025ed70d48d57ee))
+* **audio:** use a memo transcript in chat ([7aa2130](https://github.com/marcel-breuer/fidus/commit/7aa2130423ca380ecde63bcf20d0cac6b8f610a2))
+* **audio:** use memo transcripts in chat ([c34cca8](https://github.com/marcel-breuer/fidus/commit/c34cca8c6d7732423c038ec8c52ccf0b882d4a20))
+* **chat:** add task list and completion tools ([ec9a7a9](https://github.com/marcel-breuer/fidus/commit/ec9a7a930f6e6cfd530298e029891c6ed5c11c47))
+* **chat:** agent tools to list and complete tasks ([3257614](https://github.com/marcel-breuer/fidus/commit/3257614bcca80dd22fde154eb49e12729e64d588))
+* **mcp:** add ask_assistant chat tool ([fe57e38](https://github.com/marcel-breuer/fidus/commit/fe57e38e1ba4e67b865475ce76669959bbed3dd3))
+* **mcp:** ask_assistant tool ([6dd67e0](https://github.com/marcel-breuer/fidus/commit/6dd67e03540ad53bfc9a1d6b7e3394823b886964))
+* **tasks:** add updated-since change feed ([c0dde82](https://github.com/marcel-breuer/fidus/commit/c0dde8265beaf79f7fc98a5feaf6eddef91e6f07))
+* **tasks:** change feed with updated_since and tombstones ([2afb913](https://github.com/marcel-breuer/fidus/commit/2afb913675b09b069d66d22c2d5c1fffc1315186))
+* **usage:** enforce optional monthly quotas ([58333be](https://github.com/marcel-breuer/fidus/commit/58333be2fe847769a1fb9c024c16f46567c6991e))
+* **usage:** optional per-user monthly quotas ([6370af4](https://github.com/marcel-breuer/fidus/commit/6370af4df5dda6ec58fd5452926a96e842718f2b))
+
+
+### Bug Fixes
+
+* **admin:** use UTC dates and opaque usage cursors ([309219b](https://github.com/marcel-breuer/fidus/commit/309219bbce2910b69b53f1b7c90a0303abd38445))
+* **audio:** respect chat module availability ([17de0ef](https://github.com/marcel-breuer/fidus/commit/17de0efa7dcd72f97884b4db7f8f9d125606d451))
+* **chat:** clear shortened transcript notice ([0559379](https://github.com/marcel-breuer/fidus/commit/0559379cda44ebf5af3c7b988b161daf1a67bfcc))
+* **chat:** confirm task title before completion ([78c0279](https://github.com/marcel-breuer/fidus/commit/78c02798b303eb45c32aa9e70bb7883c4f0bdb18))
+* **mcp:** avoid held sessions and orphan conversations ([11a57f6](https://github.com/marcel-breuer/fidus/commit/11a57f6b3b1cbdf88f4387b65960e91c64e1623e))
+
+
+### Documentation
+
+* align implementation status with code ([576efd0](https://github.com/marcel-breuer/fidus/commit/576efd077b724cf3637640192b32b91e2a063c85))
+* align implementation status with code ([71e60a6](https://github.com/marcel-breuer/fidus/commit/71e60a6afc5f0139483915d430eba45e6a88caf0))
+
 ## [1.4.0](https://github.com/marcel-breuer/fidus/compare/v1.3.0...v1.4.0) (2026-11-26)
 
 
