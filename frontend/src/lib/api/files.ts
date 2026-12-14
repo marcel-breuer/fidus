@@ -72,7 +72,7 @@ export function buildBreadcrumbs(
 export function validateFile(file: Pick<File, 'name' | 'size' | 'type'>): string | null {
 	if (file.size > MAX_UPLOAD_BYTES) return 'FILE_TOO_LARGE';
 	const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-	if (!['.txt', '.md', '.markdown', '.pdf', '.docx'].includes(extension)) return 'UNSUPPORTED_TYPE';
+	if (!['.txt', '.md', '.markdown', '.pdf', '.docx', '.xlsx', '.csv', '.pptx', '.eml', '.msg'].includes(extension)) return 'UNSUPPORTED_TYPE';
 	return null;
 }
 

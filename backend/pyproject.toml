@@ -22,6 +22,9 @@ dependencies = [
     "taskiq-redis>=1.0",
     "pypdf>=5",
     "python-docx>=1.1",
+    "openpyxl>=3.1",
+    "python-pptx>=1.0",
+    "aspose-email-foss>=26.3",
     "pgvector>=0.3",
 ]
 

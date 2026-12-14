@@ -17,7 +17,7 @@ from app.services.indexing import create_pending_document
 from app.storage.base import Storage, StorageTooLarge
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
-ALLOWED_EXTENSIONS = {".txt", ".md", ".markdown", ".pdf", ".docx"}
+ALLOWED_EXTENSIONS = {".txt", ".md", ".markdown", ".pdf", ".docx", ".xlsx", ".csv", ".pptx", ".eml", ".msg"}
 
 
 class FilesError(Exception):
@@ -117,7 +117,7 @@ async def upload_file(
     storage_key = f"{user.id}/{blob_id}"
     digest = hashlib.sha256()
     text_decoder = None
-    if extension in {".txt", ".md", ".markdown"}:
+    if extension in {".txt", ".md", ".markdown", ".csv", ".eml"}:
         import codecs
 
         text_decoder = codecs.getincrementaldecoder("utf-8")("strict")
@@ -148,7 +148,11 @@ async def upload_file(
                 raise FilesError("UNSUPPORTED_TYPE") from exc
         if extension == ".pdf" and not prefix.startswith(b"%PDF-"):
             raise FilesError("UNSUPPORTED_TYPE")
-        if extension == ".docx" and not prefix.startswith(b"PK\x03\x04"):
+        if extension in {".docx", ".xlsx", ".pptx"} and not prefix.startswith(b"PK\x03\x04"):
+            raise FilesError("UNSUPPORTED_TYPE")
+        if extension == ".msg" and not prefix.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
+            raise FilesError("UNSUPPORTED_TYPE")
+        if extension == ".eml" and b":" not in prefix:
             raise FilesError("UNSUPPORTED_TYPE")
 
     try:
@@ -157,14 +161,23 @@ async def upload_file(
         cleanup.append((storage, storage_key))
         if size != size_seen:
             raise RuntimeError("Storage size did not match uploaded bytes")
-        if extension == ".docx":
+        if extension in {".docx", ".xlsx", ".pptx"}:
             with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as archive:
                 async for chunk in storage.open(storage_key):
                     archive.write(chunk)
                 archive.seek(0)
                 try:
                     with ZipFile(archive) as document:
-                        if "[Content_Types].xml" not in document.namelist():
+                        required_entry = {
+                            ".docx": "word/document.xml", ".xlsx": "xl/workbook.xml", ".pptx": "ppt/presentation.xml",
+                        }[extension]
+                        entries = document.infolist()
+                        if (
+                            "[Content_Types].xml" not in document.namelist()
+                            or required_entry not in document.namelist()
+                            or len(entries) > 1000
+                            or sum(entry.file_size for entry in entries) > 50 * 1024 * 1024
+                        ):
                             raise FilesError("UNSUPPORTED_TYPE")
                 except BadZipFile as exc:
                     raise FilesError("UNSUPPORTED_TYPE") from exc
@@ -194,6 +207,11 @@ async def upload_file(
                 ".markdown": "text/markdown; charset=utf-8",
                 ".pdf": "application/pdf",
                 ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                ".csv": "text/csv; charset=utf-8",
+                ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                ".eml": "message/rfc822",
+                ".msg": "application/vnd.ms-outlook",
             }[extension],
             sha256=digest.hexdigest(),
         )

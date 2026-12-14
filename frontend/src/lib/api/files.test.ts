@@ -20,6 +20,9 @@ describe('file helpers', () => {
 
 	it('checks extension and upload size', () => {
 		expect(validateFile({ name: 'notes.MD', size: 5, type: '' })).toBeNull();
+		for (const name of ['budget.xlsx', 'records.csv', 'review.pptx', 'message.eml', 'outlook.msg']) {
+			expect(validateFile({ name, size: 5, type: '' })).toBeNull();
+		}
 		expect(validateFile({ name: 'script.exe', size: 5, type: '' })).toBe('UNSUPPORTED_TYPE');
 		expect(validateFile({ name: 'large.txt', size: MAX_UPLOAD_BYTES + 1, type: '' })).toBe('FILE_TOO_LARGE');
 	});

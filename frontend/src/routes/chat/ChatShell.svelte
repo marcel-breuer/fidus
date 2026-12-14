@@ -586,7 +586,7 @@
 			{#if recording}<p class="m-0 text-muted-foreground" role="status" aria-live="off">{t('chat.recordingTime', { time: `${Math.floor(recordingSeconds / 60).toString().padStart(2, '0')}:${(recordingSeconds % 60).toString().padStart(2, '0')}` })}</p>{/if}
 			{#if dictating && !recording}<p class="m-0 text-muted-foreground" role="status" aria-live="polite">{dictationProgress ? t('chat.dictationProgress', dictationProgress) : t('chat.transcribing')}</p>{/if}
 			<Label for="chat-attachments">{t('chat.attachments')}</Label>
-			<Input id="chat-attachments" type="file" accept=".pdf,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" multiple disabled={streaming} onchange={(event) => {
+			<Input id="chat-attachments" type="file" accept=".pdf,.txt,.md,.markdown,.csv,.xlsx,.pptx,.eml,.msg,.png,.jpg,.jpeg,.webp" multiple disabled={streaming} onchange={(event) => {
 				const selected = Array.from(event.currentTarget.files ?? []);
 				if (attachmentFiles.length + selected.length <= 5) {
 					attachmentFiles = [...attachmentFiles, ...selected];

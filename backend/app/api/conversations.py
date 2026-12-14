@@ -381,6 +381,9 @@ async def upload_attachment(
     mime_type = {
         "pdf": "application/pdf", "txt": "text/plain", "md": "text/markdown", "markdown": "text/markdown",
         "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "csv": "text/csv",
+        "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "eml": "message/rfc822", "msg": "application/vnd.ms-outlook",
     }.get(suffix)
     if mime_type is None:
         raise HTTPException(status_code=415, detail="UNSUPPORTED_TYPE")

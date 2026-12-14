@@ -307,7 +307,7 @@
 			<div class="grid gap-1.5"><Label for="folder-name" class="font-semibold">{t('files.folderName')}</Label><Input id="folder-name" bind:value={folderName} maxlength={255} required /></div>
 			<Button type="submit" disabled={busy || !folderName.trim()}>{t('files.createFolder')}</Button>
 		</form>
-		<div class="grid min-w-0 gap-1.5"><Label for="file-picker" class="font-semibold">{t('files.chooseFiles')}</Label><Input id="file-picker" type="file" multiple accept=".txt,.md,.markdown,.pdf,.docx" onchange={selectFiles} class="h-auto max-w-full py-2" /></div>
+		<div class="grid min-w-0 gap-1.5"><Label for="file-picker" class="font-semibold">{t('files.chooseFiles')}</Label><Input id="file-picker" type="file" multiple accept=".txt,.md,.markdown,.pdf,.docx,.xlsx,.csv,.pptx,.eml,.msg" onchange={selectFiles} class="h-auto max-w-full py-2" /></div>
 	</div>
 	{#if error}<Alert variant="destructive"><AlertDescription class="text-foreground">{error}</AlertDescription></Alert>{/if}
 	<section class="grid gap-3 border-t border-(--glass-rim) pt-4" aria-labelledby="knowledge-heading">

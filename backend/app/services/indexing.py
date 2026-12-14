@@ -10,7 +10,7 @@ from app.ai.providers import EmbeddingProvider
 from app.db.models import Chunk, Document, FileVersion, Node, User
 from app.db.session import user_session
 from app.services import usage
-from app.services.extraction import ExtractionError, chunk_text, extract_text
+from app.services.extraction import ExtractionError, chunk_text, extract_pptx_slides, extract_text
 from app.storage.base import Storage
 
 logger = logging.getLogger(__name__)
@@ -87,9 +87,26 @@ async def index_document(
             content.extend(block)
             if len(content) > 25 * 1024 * 1024:
                 raise ExtractionError("CORRUPT_FILE")
-        extracted = extract_text(mime_type, bytes(content))
+        kind = mime_type.lower().split(";")[0]
         config = get_model_config().retrieval
-        pieces = chunk_text(extracted, config.chunk_size_chars, config.chunk_overlap_chars)
+        if kind in {
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ".pptx",
+        }:
+            sections = extract_pptx_slides(bytes(content))
+            extracted = "\n\n".join(sections).strip()
+            if not extracted:
+                raise ExtractionError("EMPTY_TEXT")
+            pieces = []
+            source_positions: list[int | None] = []
+            for slide_position, section in enumerate(sections):
+                slide_pieces = chunk_text(section, config.chunk_size_chars, config.chunk_overlap_chars)
+                pieces.extend(slide_pieces)
+                source_positions.extend([slide_position] * len(slide_pieces))
+        else:
+            extracted = extract_text(mime_type, bytes(content))
+            pieces = chunk_text(extracted, config.chunk_size_chars, config.chunk_overlap_chars)
+            source_positions = [None] * len(pieces)
         embeddings: list[list[float]] = []
         for start in range(0, len(pieces), 64):
             embeddings.extend(await embedder.embed(pieces[start:start + 64]))
@@ -125,7 +142,14 @@ async def index_document(
                 )
                 await session.execute(delete(Chunk).where(Chunk.document_id.in_(stale_ids), Chunk.user_id == user_id))
         session.add_all(
-            Chunk(user_id=user_id, document_id=document.id, position=position, content=piece, embedding=vector)
+            Chunk(
+                user_id=user_id,
+                document_id=document.id,
+                position=position,
+                source_position=source_positions[position],
+                content=piece,
+                embedding=vector,
+            )
             for position, (piece, vector) in enumerate(zip(pieces, embeddings, strict=True))
         )
         document.content = extracted

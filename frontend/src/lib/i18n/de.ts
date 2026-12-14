@@ -26,7 +26,7 @@ export const de: Record<MessageKey, string> = {
 	'chat.composer': 'Nachricht',
 	'chat.placeholder': 'Nachricht schreiben…',
 	'chat.transcriptShortened': 'Das Transkript wurde auf die Nachrichtenlänge gekürzt.',
-	'chat.attachments': 'Anhänge (PDF, Text, PNG, JPEG oder WebP; bis zu 10 MB je Datei, 5 je Nachricht)',
+	'chat.attachments': 'Anhänge (PDF, Text, CSV, Excel, PowerPoint, E-Mail, PNG, JPEG oder WebP; bis zu 10 MB je Datei, 5 je Nachricht)',
 	'chat.removeAttachment': '{name} entfernen',
 	'chat.removeAttachmentButton': 'Entfernen',
 	'chat.attachmentPrompt': 'Bitte analysiere die angehängten Dateien.',
