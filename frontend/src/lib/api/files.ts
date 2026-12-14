@@ -18,11 +18,13 @@ export type FileVersion = {
 	mime_type: string;
 	created_at: string;
 };
+export type TextFileContent = FileNode & { version: number; content: string };
 export type Breadcrumb = { id: string | null; name: string };
 
 const typedApi = createApiClient(fetch, '') as unknown as {
 	GET: (path: string, options?: object) => Promise<{ data?: unknown; response: Response }>;
 	POST: (path: string, options?: object) => Promise<{ data?: unknown; response: Response }>;
+	PUT: (path: string, options?: object) => Promise<{ data?: unknown; response: Response }>;
 	PATCH: (path: string, options?: object) => Promise<{ data?: unknown; response: Response }>;
 	DELETE: (path: string, options?: object) => Promise<{ response: Response }>;
 };
@@ -109,6 +111,28 @@ export async function listFileVersions(id: string): Promise<FileVersion[]> {
 	const { data, response } = await typedApi.GET(`/api/v1/files/nodes/${encodeURIComponent(id)}/versions`);
 	await assertOk(response);
 	return data as FileVersion[];
+}
+
+export async function getTextFile(id: string): Promise<TextFileContent> {
+	const { data, response } = await typedApi.GET(`/api/v1/files/nodes/${encodeURIComponent(id)}/text`);
+	await assertOk(response);
+	return data as TextFileContent;
+}
+
+export async function saveTextFile(id: string, content: string, expectedVersion: number): Promise<FileNode & { version: number }> {
+	const { data, response } = await typedApi.PUT(`/api/v1/files/nodes/${encodeURIComponent(id)}/text`, {
+		body: { content, expected_version: expectedVersion }, headers: csrfHeaders()
+	});
+	await assertOk(response);
+	return data as FileNode & { version: number };
+}
+
+export async function restoreTextVersion(id: string, version: number, expectedVersion: number): Promise<FileNode & { version: number }> {
+	const { data, response } = await typedApi.POST(`/api/v1/files/nodes/${encodeURIComponent(id)}/restore`, {
+		body: { version, expected_version: expectedVersion }, headers: csrfHeaders()
+	});
+	await assertOk(response);
+	return data as FileNode & { version: number };
 }
 
 export function uploadFile(
