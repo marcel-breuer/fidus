@@ -1065,6 +1065,34 @@
         "title": "InvitationOut",
         "type": "object"
       },
+      "MasterPromptIn": {
+        "properties": {
+          "master_prompt": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "title": "Master Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "master_prompt"
+        ],
+        "title": "MasterPromptIn",
+        "type": "object"
+      },
+      "MasterPromptOut": {
+        "properties": {
+          "master_prompt": {
+            "title": "Master Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "master_prompt"
+        ],
+        "title": "MasterPromptOut",
+        "type": "object"
+      },
       "MemoDetailOut": {
         "properties": {
           "created_at": {
@@ -3562,6 +3590,102 @@
           }
         ],
         "summary": "Get Audit Log",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/master-prompt": {
+      "get": {
+        "operationId": "get_master_prompt_api_v1_agent_master_prompt_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterPromptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Get Master Prompt",
+        "tags": [
+          "agent"
+        ]
+      },
+      "put": {
+        "operationId": "put_master_prompt_api_v1_agent_master_prompt_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MasterPromptIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterPromptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Put Master Prompt",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/master-prompt/reset": {
+      "post": {
+        "operationId": "post_master_prompt_reset_api_v1_agent_master_prompt_reset_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MasterPromptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Post Master Prompt Reset",
         "tags": [
           "agent"
         ]

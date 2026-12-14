@@ -3,6 +3,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
+from app.ai.prompts import DEFAULT_MASTER_PROMPT
 from app.db.session import user_session
 from app.services import audit
 from tests.helpers import login, register
@@ -67,6 +68,32 @@ async def test_agent_settings_default_ask_and_are_per_user(client: httpx.AsyncCl
     assert (await client.get("/api/v1/agent/settings")).json() == {"write_mode": "ask"}
     await _login(client, "settings-a@example.com")
     assert (await client.get("/api/v1/agent/settings")).json() == {"write_mode": "allow"}
+
+
+async def test_master_prompt_default_save_reset_and_audit(client: httpx.AsyncClient) -> None:
+    await _login(client, "master-prompt@example.com")
+    endpoint = "/api/v1/agent/master-prompt"
+    assert (await client.get(endpoint)).json() == {"master_prompt": DEFAULT_MASTER_PROMPT}
+    saved = await client.put(endpoint, json={"master_prompt": "  Be concise and challenge assumptions.  "})
+    assert saved.status_code == 200
+    assert saved.json() == {"master_prompt": "Be concise and challenge assumptions."}
+    assert (await client.put(endpoint, json={"master_prompt": "   "})).status_code == 422
+    assert (await client.put(endpoint, json={"master_prompt": "x" * 5001})).status_code == 422
+    assert (await client.get(endpoint)).json() == saved.json()
+    assert (await client.post(f"{endpoint}/reset")).json() == {"master_prompt": DEFAULT_MASTER_PROMPT}
+    rows = (await client.get("/api/v1/agent/audit")).json()
+    assert [row["action"] for row in rows] == ["master_prompt.reset", "master_prompt.update"]
+
+
+async def test_master_prompts_are_private_to_their_owner(client: httpx.AsyncClient) -> None:
+    await _login(client, "master-prompt-a@example.com")
+    endpoint = "/api/v1/agent/master-prompt"
+    await client.put(endpoint, json={"master_prompt": "A's private preferences"})
+    await _login(client, "master-prompt-b@example.com")
+    assert (await client.get(endpoint)).json() == {"master_prompt": DEFAULT_MASTER_PROMPT}
+    await client.put(endpoint, json={"master_prompt": "B's preferences"})
+    await _login(client, "master-prompt-a@example.com")
+    assert (await client.get(endpoint)).json() == {"master_prompt": "A's private preferences"}
 
 
 async def test_audit_log_is_user_scoped_and_append_only(client: httpx.AsyncClient) -> None:

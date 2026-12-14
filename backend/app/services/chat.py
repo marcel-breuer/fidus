@@ -180,13 +180,14 @@ async def run_chat_turn(
         )).all())
         remembered = await memories.memories_for_context(session, user)
         write_mode = await agent_settings.get_write_mode(session, user)
+        master_prompt = await agent_settings.get_master_prompt(session, user)
         tools = agent_tools.available_tools(
             await module_settings.enabled_module_keys(session),
             has_embedder=embedder is not None,
             has_web_search=web_search is not None,
             has_storage=storage is not None,
         )
-    system = build_system_prompt(remembered)
+    system = build_system_prompt(remembered, master_prompt)
     history = build_history(rows)
     if decision_notice:
         history.append(ChatMessage(role="system", content=f"<action_outcome>{decision_notice}</action_outcome>"))

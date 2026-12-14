@@ -41,6 +41,14 @@ class AgentSettingsOut(BaseModel):
     write_mode: Literal["ask", "allow"]
 
 
+class MasterPromptIn(BaseModel):
+    master_prompt: str = Field(min_length=1, max_length=agent_settings.MAX_MASTER_PROMPT_LENGTH)
+
+
+class MasterPromptOut(BaseModel):
+    master_prompt: str
+
+
 class AgentActionOut(BaseModel):
     id: str
     conversation_id: str
@@ -140,6 +148,35 @@ async def put_agent_settings(
     session: AsyncSession = Depends(get_user_scoped_session),
 ) -> AgentSettingsOut:
     return AgentSettingsOut(write_mode=await agent_settings.set_write_mode(session, user, body.write_mode))
+
+
+@router.get("/agent/master-prompt", response_model=MasterPromptOut)
+async def get_master_prompt(
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_user_scoped_session),
+) -> MasterPromptOut:
+    return MasterPromptOut(master_prompt=await agent_settings.get_master_prompt(session, user))
+
+
+@router.put("/agent/master-prompt", response_model=MasterPromptOut)
+async def put_master_prompt(
+    body: MasterPromptIn,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_user_scoped_session),
+) -> MasterPromptOut:
+    try:
+        value = await agent_settings.set_master_prompt(session, user, body.master_prompt)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="INVALID_MASTER_PROMPT") from exc
+    return MasterPromptOut(master_prompt=value)
+
+
+@router.post("/agent/master-prompt/reset", response_model=MasterPromptOut)
+async def post_master_prompt_reset(
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_user_scoped_session),
+) -> MasterPromptOut:
+    return MasterPromptOut(master_prompt=await agent_settings.reset_master_prompt(session, user))
 
 
 @router.get("/conversations/{conversation_id}/actions", response_model=list[AgentActionOut])

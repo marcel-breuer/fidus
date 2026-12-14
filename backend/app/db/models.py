@@ -155,15 +155,22 @@ class Memory(TimestampMixin, Base):
 
 
 class AgentSetting(TimestampMixin, Base):
-    """Per-user agent policy: ask before writes (default) or allow them."""
+    """Per-user agent policy and editable chat persona."""
 
     __tablename__ = "agent_settings"
-    __table_args__ = (CheckConstraint("write_mode IN ('ask', 'allow')", name="write_mode"),)
+    __table_args__ = (
+        CheckConstraint("write_mode IN ('ask', 'allow')", name="write_mode"),
+        CheckConstraint(
+            "master_prompt IS NULL OR length(btrim(master_prompt)) BETWEEN 1 AND 5000",
+            name="master_prompt_length",
+        ),
+    )
 
     user_id: Mapped[str] = mapped_column(
         String(26), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     write_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="ask", server_default="ask")
+    master_prompt: Mapped[str | None] = mapped_column(Text)
 
 
 class AgentAction(TimestampMixin, Base):

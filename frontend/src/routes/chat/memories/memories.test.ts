@@ -12,6 +12,10 @@ describe('memories page', () => {
 		expect(out).toContain(translate('en', 'memory.writeModeTitle'));
 		expect(out).toContain(translate('en', 'memory.writeModeAsk'));
 		expect(out).toContain(translate('en', 'memory.writeModeAllow'));
+		expect(out).toContain(translate('en', 'memory.masterPromptTitle'));
+		expect(out).toContain(translate('en', 'memory.masterPromptSave'));
+		expect(out).toContain(translate('en', 'memory.masterPromptReset'));
+		expect(translate('de', 'memory.masterPromptConfirmReset')).toBe('Die Standardanweisungen als Sparringspartner wiederherstellen?');
 	});
 
 	it('associates the new-memory label with its textarea and keeps the add button disabled when empty', () => {
@@ -21,5 +25,7 @@ describe('memories page', () => {
 		const add = out.match(/<button[^>]*>[\s\S]*?<\/button>/g)?.find((button) => button.includes(translate('de', 'memory.add')));
 		expect(add).toContain('type="submit"');
 		expect(add).toContain('disabled');
+		expect(out).toContain(translate('de', 'memory.masterPromptTitle'));
+		expect(out).toContain('id="master-prompt"');
 	});
 });

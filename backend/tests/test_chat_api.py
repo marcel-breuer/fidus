@@ -5,6 +5,7 @@ import httpx
 from sqlalchemy import select
 
 from app.ai.fakes import FakeChatProvider
+from app.ai.prompts import DEFAULT_MASTER_PROMPT, FIXED_CORE_PROMPT
 from app.ai.providers import Completed, TextDelta, Usage
 from app.db.models import Conversation, Message, User
 from app.db.session import user_session
@@ -84,7 +85,7 @@ async def test_chat_turn_persists_messages_usage_history_and_title(
     assert (rows[3].input_tokens, rows[3].output_tokens) == (4, 2)
     assert conversation and conversation.title == "Help me plan this"
     request = chat_provider.requests[-1]
-    assert request.system and "helpful personal assistant" in request.system
+    assert request.system and DEFAULT_MASTER_PROMPT in request.system and FIXED_CORE_PROMPT in request.system
     assert [(item.role, item.content) for item in request.messages] == [
         ("user", "Earlier question"),
         ("assistant", "Earlier answer"),
