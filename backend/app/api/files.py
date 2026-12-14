@@ -58,10 +58,20 @@ class TextFileCreate(BaseModel):
 
 class TextFileUpdate(BaseModel):
     content: str = Field(max_length=service.MAX_UPLOAD_BYTES)
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class TextFileRestore(BaseModel):
+    version: int = Field(ge=1)
+    expected_version: int = Field(ge=1)
 
 
 class TextFileOut(NodeOut):
     version: int
+
+
+class TextFileContentOut(TextFileOut):
+    content: str
 
 
 class NodeUpdate(BaseModel):
@@ -112,7 +122,11 @@ def _error(exc: FilesError) -> HTTPException:
         "PARENT_NOT_FOUND": 404,
         "NODE_NOT_FOUND": 404,
         "NAME_CONFLICT": 409,
+        "VERSION_CONFLICT": 409,
+        "VERSION_NOT_FOUND": 404,
         "MOVE_CYCLE": 422,
+        "CONTENT_REQUIRED": 422,
+        "CONTENT_UNAVAILABLE": 422,
     }.get(exc.code, 400)
     return HTTPException(status_code=status, detail=exc.code)
 
@@ -186,7 +200,50 @@ async def put_text_file(
     storage: Storage = Depends(get_storage),
 ) -> TextFileOut:
     try:
-        node, version = await service.update_text_file(session, storage, user, node_id, body.content)
+        node, version = await service.edit_text_file(
+            session, storage, user, node_id, body.expected_version, content=body.content
+        )
+    except StorageTooLarge as exc:
+        raise HTTPException(status_code=413, detail="FILE_TOO_LARGE") from exc
+    except FilesError as exc:
+        raise _error(exc) from exc
+    return _text_file(node, version)
+
+
+@router.get("/files/nodes/{node_id}/text", response_model=TextFileContentOut)
+async def get_text_file(
+    node_id: str,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_user_scoped_session),
+    storage: Storage = Depends(get_storage),
+) -> TextFileContentOut:
+    try:
+        result = await service.read_text_file(session, storage, user, node_id)
+    except FilesError as exc:
+        raise _error(exc) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="NODE_NOT_FOUND")
+    node, version, content = result
+    return TextFileContentOut(**_text_file(node, version).model_dump(), content=content)
+
+
+@router.post("/files/nodes/{node_id}/restore", response_model=TextFileOut)
+async def post_restore_text_file(
+    node_id: str,
+    body: TextFileRestore,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_user_scoped_session),
+    storage: Storage = Depends(get_storage),
+) -> TextFileOut:
+    try:
+        node, version = await service.edit_text_file(
+            session,
+            storage,
+            user,
+            node_id,
+            body.expected_version,
+            restore_version=body.version,
+        )
     except StorageTooLarge as exc:
         raise HTTPException(status_code=413, detail="FILE_TOO_LARGE") from exc
     except FilesError as exc:

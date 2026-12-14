@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.base import new_id
 from app.db.models import FileVersion, Node, User
+from app.services import audit
 from app.services.indexing import create_pending_document
 from app.storage.base import Storage, StorageTooLarge
 
@@ -107,7 +108,7 @@ async def upload_file(
             Node.parent_id.is_(None) if parent_id is None else Node.parent_id == parent_id,
             Node.name == name,
             Node.deleted_at.is_(None),
-        )
+        ).with_for_update()
     )
     if node is not None and node.kind != "file":
         raise FilesError("NAME_CONFLICT")
@@ -251,13 +252,105 @@ async def update_text_file(
     node = await session.scalar(
         select(Node).where(
             Node.id == node_id, Node.user_id == user.id, Node.kind == "file", Node.deleted_at.is_(None)
-        )
+        ).with_for_update()
     )
     if node is None:
         raise FilesError("NODE_NOT_FOUND")
     if _text_extension(node.name) not in TEXT_EXTENSIONS:
         raise FilesError("UNSUPPORTED_TYPE")
     return await upload_file(session, storage, user, node.parent_id, node.name, _text_chunks(content))
+
+
+async def read_text_file(
+    session: AsyncSession, storage: Storage, user: User, node_id: str
+) -> tuple[Node, FileVersion, str] | None:
+    """Read the current stored text version, scoped to its owner."""
+    node = await session.scalar(
+        select(Node).where(
+            Node.id == node_id, Node.user_id == user.id, Node.kind == "file", Node.deleted_at.is_(None)
+        )
+    )
+    if node is None:
+        return None
+    if _text_extension(node.name) not in TEXT_EXTENSIONS:
+        raise FilesError("UNSUPPORTED_TYPE")
+    version = await session.scalar(
+        select(FileVersion)
+        .where(FileVersion.node_id == node.id, FileVersion.user_id == user.id)
+        .order_by(FileVersion.version.desc())
+        .limit(1)
+    )
+    if version is None:
+        return None
+    try:
+        content = b"".join([chunk async for chunk in storage.open(version.storage_key)]).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise FilesError("CONTENT_UNAVAILABLE") from exc
+    return node, version, content
+
+
+async def edit_text_file(
+    session: AsyncSession,
+    storage: Storage,
+    user: User,
+    node_id: str,
+    expected_version: int | None,
+    *,
+    content: str | None = None,
+    restore_version: int | None = None,
+) -> tuple[Node, FileVersion]:
+    """Save or restore a text version only when the caller's current version is still latest."""
+    node = await session.scalar(
+        select(Node).where(
+            Node.id == node_id, Node.user_id == user.id, Node.kind == "file", Node.deleted_at.is_(None)
+        ).with_for_update()
+    )
+    if node is None:
+        raise FilesError("NODE_NOT_FOUND")
+    if _text_extension(node.name) not in TEXT_EXTENSIONS:
+        raise FilesError("UNSUPPORTED_TYPE")
+    latest = await session.scalar(
+        select(FileVersion)
+        .where(FileVersion.node_id == node.id, FileVersion.user_id == user.id)
+        .order_by(FileVersion.version.desc())
+        .limit(1)
+    )
+    if latest is None:
+        raise FilesError("NODE_NOT_FOUND")
+    if expected_version is not None and latest.version != expected_version:
+        raise FilesError("VERSION_CONFLICT")
+
+    restored_from: int | None = None
+    if restore_version is not None:
+        previous = await session.scalar(
+            select(FileVersion).where(
+                FileVersion.node_id == node.id,
+                FileVersion.user_id == user.id,
+                FileVersion.version == restore_version,
+            )
+        )
+        if previous is None:
+            raise FilesError("VERSION_NOT_FOUND")
+        try:
+            content = b"".join([chunk async for chunk in storage.open(previous.storage_key)]).decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise FilesError("CONTENT_UNAVAILABLE") from exc
+        restored_from = previous.version
+    if content is None:
+        raise FilesError("CONTENT_REQUIRED")
+
+    updated_node, version = await update_text_file(session, storage, user, node_id, content)
+    if restored_from is None:
+        await audit.record(
+            session, user, "file.edit", "file", updated_node.id,
+            {"version": version.version}, actor="user",
+        )
+    else:
+        await audit.record(
+            session, user, "file.restore", "file", updated_node.id,
+            {"version": version.version, "restored_version": restored_from}, actor="user",
+        )
+    return updated_node, version
 
 
 async def rename_or_move(
