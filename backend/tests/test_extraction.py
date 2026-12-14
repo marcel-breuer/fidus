@@ -1,4 +1,6 @@
+from email.message import EmailMessage
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 
@@ -95,3 +97,69 @@ def test_pdf_and_docx_extractors_when_libraries_are_installed() -> None:
 	assert "Hello DOCX" in text and "Table cell" in text
 	with pytest.raises(ExtractionError, match="CORRUPT_FILE"):
 		extract_text(".docx", b"bad docx")
+
+
+def test_office_and_email_fixtures_extract_to_searchable_text(tmp_path: Path) -> None:
+	from aspose.email_foss.msg import MapiMessage
+	from openpyxl import Workbook
+	from pptx import Presentation
+
+	workbook = Workbook()
+	workbook.active.title = "Forecast"
+	workbook.active.append(["Quarter", "Revenue"])
+	workbook.active.append(["Q1", "emerald 42"])
+	xlsx = BytesIO()
+	workbook.save(xlsx)
+
+	presentation = Presentation()
+	slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+	slide.shapes.title.text = "Planning"
+	slide.shapes.add_textbox(0, 0, 1, 1).text = "violet 17"
+	slide.notes_slide.notes_text_frame.text = "Speaker note indigo 13"
+	pptx = BytesIO()
+	presentation.save(pptx)
+
+	mail = EmailMessage()
+	mail["From"] = "sender@example.test"
+	mail["To"] = "recipient@example.test"
+	mail["Date"] = "Mon, 15 Dec 2026 10:00:00 +0000"
+	mail["Subject"] = "Project update"
+	mail.set_content("The cobalt timeline is 9 weeks.")
+	mail.add_attachment(b"Source notes: amber 31", maintype="text", subtype="plain", filename="source.txt")
+	mail_bytes = mail.as_bytes()
+
+	msg = MapiMessage.create("Project update", "The silver milestone is 6 days.")
+	msg.add_recipient("recipient@example.test")
+	msg_path = tmp_path / "sample.msg"
+	msg.save(str(msg_path))
+
+	fixtures = {
+		("forecast.xlsx", xlsx.getvalue()): ("Sheet: Forecast", "emerald 42"),
+		("forecast.csv", b"Quarter,Revenue\nQ1,amber 31\n"): ("Quarter\tRevenue", "amber 31"),
+		("planning.pptx", pptx.getvalue()): ("Slide 1: Planning", "violet 17", "Speaker note indigo 13"),
+		("update.eml", mail_bytes): ("Subject: Project update", "cobalt timeline is 9 weeks", "amber 31"),
+		("update.msg", msg_path.read_bytes()): ("Subject: Project update", "silver milestone is 6 days"),
+	}
+	for (filename, fixture), expected in fixtures.items():
+		extracted = extract_text(filename, fixture)
+		assert all(value.casefold() in extracted.casefold() for value in expected)
+		chunks = chunk_text(extracted, size=48, overlap=8)
+		assert chunks and "".join(chunks).replace("\n", "")
+
+	assert "Attachment source.txt" in extract_text("update.eml", mail_bytes)
+
+
+def test_office_archives_reject_invalid_signatures_and_entry_bombs() -> None:
+	from zipfile import ZIP_DEFLATED, ZipFile
+
+	with pytest.raises(ExtractionError, match="CORRUPT_FILE"):
+		extract_text(".xlsx", b"PK\x03\x04not a workbook")
+
+	bomb = BytesIO()
+	with ZipFile(bomb, "w", ZIP_DEFLATED) as archive:
+		archive.writestr("[Content_Types].xml", "<Types/>")
+		archive.writestr("xl/workbook.xml", "<workbook/>")
+		for index in range(1001):
+			archive.writestr(f"xl/entries/{index}.xml", "<entry/>")
+	with pytest.raises(ExtractionError, match="CORRUPT_FILE"):
+		extract_text(".xlsx", bomb.getvalue())

@@ -1,5 +1,4 @@
 from io import BytesIO
-from zipfile import ZipFile
 
 import httpx
 import pytest
@@ -85,9 +84,12 @@ async def test_upload_versions_validation_download_and_subtree_delete(client: ht
         "/api/v1/files/upload", files={"file": ("bad.docx", b"PK\x03\x04not a zip", "application/zip")}
     )
     assert fake_docx.status_code == 415
+    from docx import Document
+
+    document = Document()
+    document.add_paragraph("Valid DOCX fixture")
     archive = BytesIO()
-    with ZipFile(archive, "w") as document:
-        document.writestr("[Content_Types].xml", "<Types/>")
+    document.save(archive)
     good_docx = await client.post(
         "/api/v1/files/upload", files={"file": ("good.docx", archive.getvalue(), "application/zip")}
     )

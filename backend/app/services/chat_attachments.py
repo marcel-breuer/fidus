@@ -16,7 +16,11 @@ from app.storage.base import Storage, StorageTooLarge
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 MAX_ATTACHMENTS_PER_MESSAGE = 5
 ALLOWED_TYPES = {
-    "application/pdf", "text/plain", "text/markdown", "image/png", "image/jpeg", "image/webp"
+    "application/pdf", "text/plain", "text/markdown", "text/csv",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "message/rfc822", "application/vnd.ms-outlook",
+    "image/png", "image/jpeg", "image/webp"
 }
 
 
@@ -45,7 +49,7 @@ def _validate_content(mime_type: str, content: bytes) -> str | None:
         raise AttachmentError("UNSUPPORTED_TYPE")
     if mime_type == "image/webp" and not (content.startswith(b"RIFF") and content[8:12] == b"WEBP"):
         raise AttachmentError("UNSUPPORTED_TYPE")
-    if mime_type in {"text/plain", "text/markdown"}:
+    if mime_type in {"text/plain", "text/markdown", "text/csv"}:
         try:
             content.decode("utf-8-sig")
         except UnicodeDecodeError as exc:

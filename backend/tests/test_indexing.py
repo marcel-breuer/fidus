@@ -1,3 +1,7 @@
+from email.message import EmailMessage
+from io import BytesIO
+from pathlib import Path
+
 import httpx
 import pytest
 from sqlalchemy import select
@@ -145,3 +149,68 @@ async def test_search_rejects_empty_query_and_invalid_limit(client: httpx.AsyncC
 	await _login(client, "knowledge-validation@example.com")
 	assert (await client.get("/api/v1/knowledge/search", params={"q": "   "})).status_code == 422
 	assert (await client.get("/api/v1/knowledge/search", params={"q": "words", "limit": 21})).status_code == 422
+
+
+async def test_office_csv_and_email_files_are_searchable_with_source_positions(
+	client: httpx.AsyncClient,
+	memory_storage,
+	monkeypatch: pytest.MonkeyPatch,
+	tmp_path: Path,
+) -> None:
+	from aspose.email_foss.msg import MapiMessage
+	from openpyxl import Workbook
+	from pptx import Presentation
+
+	async def ignore_queue(user_id: str, document_id: str) -> None:
+		return None
+
+	monkeypatch.setattr("app.services.indexing.enqueue_index_document", ignore_queue)
+	user_id = await _login(client, "office-indexing@example.com")
+
+	workbook = Workbook()
+	workbook.active.title = "Forecast"
+	workbook.active.append(["Metric", "Value"])
+	workbook.active.append(["workbookcobalt", "34"])
+	xlsx = BytesIO()
+	workbook.save(xlsx)
+
+	presentation = Presentation()
+	for title, text in (("Opening", "slideoneviolet 18"), ("Decision", "slidetwoamber 29")):
+		slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+		slide.shapes.title.text = title
+		slide.shapes.add_textbox(0, 0, 1, 1).text = text
+	pptx = BytesIO()
+	presentation.save(pptx)
+
+	mail = EmailMessage()
+	mail["From"] = "sender@example.test"
+	mail["To"] = "recipient@example.test"
+	mail["Subject"] = "Mail fixture"
+	mail.set_content("The emailbodyteal deadline is Friday.")
+	mail.add_attachment(b"emailattachmentgold evidence", maintype="text", subtype="plain", filename="source.txt")
+
+	msg = MapiMessage.create("MSG fixture", "The msgbodyplum review is ready.")
+	msg.add_recipient("recipient@example.test")
+	msg_path = tmp_path / "sample.msg"
+	msg.save(str(msg_path))
+	fixtures = [
+		("forecast.xlsx", xlsx.getvalue(), "workbookcobalt", 0),
+		("forecast.csv", b"Metric,Value\nfilecsvgreen,26\n", "filecsvgreen", 0),
+		("planning.pptx", pptx.getvalue(), "slidetwoamber", 1),
+		("update.eml", mail.as_bytes(), "emailattachmentgold", 0),
+		("update.msg", msg_path.read_bytes(), "msgbodyplum", 0),
+	]
+	for filename, content, query, citation_position in fixtures:
+		upload = await client.post(
+			"/api/v1/files/upload",
+			files={"file": (filename, content, "application/octet-stream")},
+		)
+		assert upload.status_code == 201
+		async with user_session(user_id) as session:
+			document_id = await session.scalar(select(Document.id).where(Document.node_id == upload.json()["id"]))
+		assert document_id is not None
+		await process_index_document(user_id, document_id, memory_storage, FakeEmbeddingProvider())
+		search = await client.get("/api/v1/knowledge/search", params={"q": query})
+		assert search.status_code == 200
+		match = next(item for item in search.json()["results"] if item["file_name"] == filename)
+		assert match["position"] == citation_position

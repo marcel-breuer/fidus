@@ -24,7 +24,7 @@ export const en = {
 	'chat.composer': 'Message',
 	'chat.placeholder': 'Write a message…',
 	'chat.transcriptShortened': 'The transcript was shortened to fit the message limit.',
-	'chat.attachments': 'Attachments (PDF, text, PNG, JPEG or WebP; up to 10 MB each, 5 per message)',
+	'chat.attachments': 'Attachments (PDF, text, CSV, Excel, PowerPoint, e-mail, PNG, JPEG or WebP; up to 10 MB each, 5 per message)',
 	'chat.removeAttachment': 'Remove {name}',
 	'chat.removeAttachmentButton': 'Remove',
 	'chat.attachmentPrompt': 'Please analyze the attached files.',

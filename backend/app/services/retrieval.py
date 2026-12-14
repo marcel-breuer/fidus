@@ -63,7 +63,8 @@ async def search_knowledge(
     """
     columns = """
         SELECT c.id AS chunk_id, c.document_id, d.node_id, n.parent_id AS folder_id,
-               coalesce(n.name, d.title) AS file_name, fv.version, c.position, c.content,
+               coalesce(n.name, d.title) AS file_name, fv.version,
+               coalesce(c.source_position, c.position) AS position, c.content,
                d.source, m.id AS memo_id
     """
     vector_sql = text(
