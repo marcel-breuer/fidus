@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchMessageSpeech, parseSseChunk, transcribeDictation } from './chat';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('parseSseChunk', () => {
 	it('holds partial records across chunks', () => {
@@ -35,6 +35,25 @@ describe('chat audio requests', () => {
 		const result = await transcribeDictation('conversation/one', file);
 		expect(result).toBe('hello');
 		expect(fetchMock).toHaveBeenCalledWith('/api/v1/conversations/conversation%2Fone/dictation', expect.objectContaining({ method: 'POST' }));
+	});
+
+	it('polls long dictation progress and returns text for review', async () => {
+		vi.useFakeTimers();
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(new Response(JSON.stringify({ id: 'job-id', status: 'pending' }), { status: 200 }))
+			.mockResolvedValueOnce(new Response(JSON.stringify({
+				id: 'job-id', status: 'ready', progress: 2, total_segments: 2, text: 'long thought', error_code: null
+			}), { status: 200 }));
+		vi.stubGlobal('fetch', fetchMock);
+		vi.stubGlobal('document', { cookie: '' });
+		const file = new Blob(['audio'], { type: 'audio/webm' }) as File;
+		Object.defineProperty(file, 'name', { value: 'voice.webm' });
+		const progress: [number, number][] = [];
+		const resultPromise = transcribeDictation('conversation-one', file, (current, total) => progress.push([current, total]));
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(await resultPromise).toBe('long thought');
+		expect(progress).toEqual([[2, 2]]);
+		expect(fetchMock).toHaveBeenNthCalledWith(2, '/api/v1/conversations/conversation-one/dictation/job-id');
 	});
 
 	it('fetches message speech as a blob', async () => {

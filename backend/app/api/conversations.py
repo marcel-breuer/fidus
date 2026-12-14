@@ -5,6 +5,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.deps import (
@@ -18,11 +19,10 @@ from app.ai.providers import ChatProvider, EmbeddingProvider, SpeechProvider, Tr
 from app.api.deps import get_user_scoped_session
 from app.auth.manager import current_active_user
 from app.auth.rate_limit import enforce_user_rate_limit
-from app.db.models import Conversation, Message, MessageAttachment, User
+from app.db.models import Conversation, Dictation, Message, MessageAttachment, User
 from app.modules.guard import require_module
 from app.services import chat as chat_service
-from app.services import chat_attachments, chat_audio
-from app.services import usage
+from app.services import chat_attachments, chat_audio, usage
 from app.services import conversations as service
 from app.storage.base import Storage
 from app.storage.deps import get_storage
@@ -108,7 +108,18 @@ class ChatMessageCreate(BaseModel):
 
 
 class DictationOut(BaseModel):
-    text: str
+    text: str | None = None
+    id: str | None = None
+    status: str | None = None
+
+
+class DictationJobOut(BaseModel):
+    id: str
+    status: str
+    progress: int
+    total_segments: int
+    text: str | None = None
+    error_code: str | None = None
 
 
 def _sse(event: str, payload: dict[str, object]) -> str:
@@ -206,6 +217,7 @@ async def stream_message(
 @router.post(
     "/conversations/{conversation_id}/dictation",
     response_model=DictationOut,
+    response_model_exclude_none=True,
     responses={429: {"description": "Per-user transcription limit exceeded"}},
     dependencies=[Depends(enforce_user_rate_limit("transcription"))],
 )
@@ -216,6 +228,7 @@ async def transcribe_dictation(
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
     provider: TranscriptionProvider = Depends(get_transcription_provider),
+    storage: Storage = Depends(get_storage),
 ) -> DictationOut:
     if not await chat_audio.ensure_conversation_access(session, user, conversation_id):
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND")
@@ -224,6 +237,14 @@ async def transcribe_dictation(
         text = await chat_audio.transcribe_dictation(user.id, data, file.filename or "", provider, language)
         return DictationOut(text=text)
     except chat_audio.ChatAudioError as exc:
+        if exc.code == "CLIP_TOO_LONG":
+            try:
+                item = await chat_audio.queue_dictation(
+                    session, user.id, conversation_id, data, file.filename or "", language, storage
+                )
+                return DictationOut(id=item.id, status="pending")
+            except chat_audio.ChatAudioError as queue_error:
+                exc = queue_error
         if exc.code == "QUOTA_EXCEEDED":
             raise HTTPException(
                 status_code=429, detail=exc.code,
@@ -238,6 +259,35 @@ async def transcribe_dictation(
         raise HTTPException(status_code=status, detail=exc.code) from exc
     finally:
         await file.close()
+
+
+@router.get("/conversations/{conversation_id}/dictation/{dictation_id}", response_model=DictationJobOut)
+async def get_dictation(
+    conversation_id: str,
+    dictation_id: str,
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_user_scoped_session),
+) -> DictationJobOut:
+    item = await session.scalar(
+        select(Dictation).where(
+            Dictation.id == dictation_id,
+            Dictation.conversation_id == conversation_id,
+            Dictation.user_id == user.id,
+        )
+    )
+    if item is None:
+        raise HTTPException(status_code=404, detail="DICTATION_NOT_FOUND")
+    result = DictationJobOut(
+        id=item.id,
+        status=item.status,
+        progress=item.progress,
+        total_segments=item.total_segments,
+        text=item.transcript if item.status == "ready" else None,
+        error_code=item.error_code,
+    )
+    if item.status in {"ready", "failed"}:
+        await session.delete(item)
+    return result
 
 
 @router.post(

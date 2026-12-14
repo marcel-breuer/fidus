@@ -5,8 +5,7 @@ from sqlalchemy import select
 from app.ai.fakes import FakeTranscriptionProvider
 from app.db.models import Memo, UsageRecord, User
 from app.db.session import user_session
-from app.services import chat_audio
-from app.services import usage
+from app.services import chat_audio, usage
 from app.services.conversations import add_message
 from app.services.transcription import ShortTranscription, TranscriptionError, transcribe_short_clip
 from tests.helpers import PASSWORD, register
@@ -159,3 +158,91 @@ async def test_dictation_rejects_unsupported_oversize_and_invalid_language() -> 
     with pytest.raises(TranscriptionError, match="CLIP_TOO_LONG"):
         await transcribe_short_clip(WEBM, "voice.webm", provider, 60, segmenter=overlong_segment)
     assert provider.calls == []
+
+
+async def test_long_dictation_is_transcribed_in_worker_and_audio_is_discarded(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, memory_storage
+) -> None:  # type: ignore[no-untyped-def]
+    from app.ai.fakes import FakeTranscriptionProvider
+
+    owner_id = await _login(client, "long-dictation@example.com")
+    conversation = (await client.post("/api/v1/conversations", json={})).json()
+
+    async def too_long(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise TranscriptionError("CLIP_TOO_LONG")
+
+    monkeypatch.setattr(chat_audio, "transcribe_short_clip", too_long)
+    queued = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/dictation",
+        files={"file": ("dictation.webm", WEBM, "audio/webm")},
+    )
+    assert queued.status_code == 200
+    job_id = queued.json()["id"]
+    assert queued.json()["status"] == "pending"
+    assert len(memory_storage.objects) == 1
+
+    async def long_segments(data: bytes, extension: str) -> list[bytes]:
+        assert data == WEBM and extension == ".webm"
+        return [b"a" * 240_000, b"b" * 240_000]
+
+    provider = FakeTranscriptionProvider(["first thought", "second thought"])
+    await chat_audio.process_dictation_job(owner_id, job_id, memory_storage, provider, long_segments)
+    assert [call[1] for call in provider.calls] == [b"a" * 240_000, b"b" * 240_000]
+    assert memory_storage.objects == {}
+    async with user_session(owner_id) as session:
+        row = await session.scalar(
+            select(UsageRecord).where(UsageRecord.user_id == owner_id, UsageRecord.metric == "transcription_seconds")
+        )
+        assert row is not None and row.quantity == 120
+        assert await session.scalar(select(Memo.id).where(Memo.user_id == owner_id)) is None
+
+    await register(client, "long-dictation-other@example.com")
+    other_login = await client.post("/api/v1/auth/login", data={
+        "username": "long-dictation-other@example.com", "password": PASSWORD
+    })
+    assert other_login.status_code == 204
+    client.headers["X-CSRF-Token"] = client.cookies.get("fidus_csrf") or ""
+    assert (await client.get(f"/api/v1/conversations/{conversation['id']}/dictation/{job_id}")).status_code == 404
+    owner_login = await client.post("/api/v1/auth/login", data={
+        "username": "long-dictation@example.com", "password": PASSWORD
+    })
+    assert owner_login.status_code == 204
+    client.headers["X-CSRF-Token"] = client.cookies.get("fidus_csrf") or ""
+    result = await client.get(f"/api/v1/conversations/{conversation['id']}/dictation/{job_id}")
+    assert result.status_code == 200
+    assert result.json()["status"] == "ready"
+    assert result.json()["text"] == "first thought second thought"
+    assert (await client.get(f"/api/v1/conversations/{conversation['id']}/dictation/{job_id}")).status_code == 404
+
+
+async def test_queued_dictation_rechecks_quota_before_transcription(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, memory_storage
+) -> None:  # type: ignore[no-untyped-def]
+    from app.ai.fakes import FakeTranscriptionProvider
+
+    owner_id = await _login(client, "queued-dictation-quota@example.com")
+    conversation = (await client.post("/api/v1/conversations", json={})).json()
+
+    async def too_long(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise TranscriptionError("CLIP_TOO_LONG")
+
+    monkeypatch.setattr(chat_audio, "transcribe_short_clip", too_long)
+    queued = await client.post(
+        f"/api/v1/conversations/{conversation['id']}/dictation",
+        files={"file": ("dictation.webm", WEBM, "audio/webm")},
+    )
+    assert queued.status_code == 200
+    job_id = queued.json()["id"]
+    assert (await client.put("/api/v1/admin/quotas", json={"monthly_transcription_minutes": 1})).status_code == 200
+    async with user_session(owner_id) as session:
+        await usage.add(session, owner_id, {usage.TRANSCRIPTION_SECONDS: 60})
+
+    provider = FakeTranscriptionProvider(["must not be called"])
+
+    async def segments(data: bytes, extension: str) -> list[bytes]:
+        return [b"segment"]
+
+    await chat_audio.process_dictation_job(owner_id, job_id, memory_storage, provider, segments)
+    assert provider.calls == [] and memory_storage.objects == {}
+    result = await client.get(f"/api/v1/conversations/{conversation['id']}/dictation/{job_id}")
+    assert result.status_code == 200 and result.json()["error_code"] == "QUOTA_EXCEEDED"
