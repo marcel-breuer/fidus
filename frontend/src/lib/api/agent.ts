@@ -5,6 +5,7 @@ export type Memory = components['schemas']['MemoryOut'];
 export type AgentAction = components['schemas']['AgentActionOut'];
 export type AgentAuditEntry = components['schemas']['AuditEntryOut'];
 export type WriteMode = components['schemas']['AgentSettingsOut']['write_mode'];
+export type MasterPrompt = components['schemas']['MasterPromptOut']['master_prompt'];
 
 /** A source the assistant relied on; `ref` matches the [n] markers in the answer. */
 export type SourceReference =
@@ -57,6 +58,24 @@ export async function setWriteMode(writeMode: WriteMode): Promise<WriteMode> {
 	const { data, response } = await api.PUT('/api/v1/agent/settings', { body: { write_mode: writeMode } });
 	assertOk(response);
 	return (data as { write_mode: WriteMode }).write_mode;
+}
+
+export async function getMasterPrompt(): Promise<MasterPrompt> {
+	const { data, response } = await api.GET('/api/v1/agent/master-prompt');
+	assertOk(response);
+	return (data as { master_prompt: MasterPrompt }).master_prompt;
+}
+
+export async function setMasterPrompt(masterPrompt: string): Promise<MasterPrompt> {
+	const { data, response } = await api.PUT('/api/v1/agent/master-prompt', { body: { master_prompt: masterPrompt } });
+	assertOk(response);
+	return (data as { master_prompt: MasterPrompt }).master_prompt;
+}
+
+export async function resetMasterPrompt(): Promise<MasterPrompt> {
+	const { data, response } = await api.POST('/api/v1/agent/master-prompt/reset');
+	assertOk(response);
+	return (data as { master_prompt: MasterPrompt }).master_prompt;
 }
 
 export async function listAgentAudit(): Promise<AgentAuditEntry[]> {

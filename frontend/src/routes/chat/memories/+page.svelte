@@ -3,8 +3,11 @@
 	import {
 		createMemory,
 		deleteMemory,
+		getMasterPrompt,
 		getWriteMode,
 		listMemories,
+		resetMasterPrompt,
+		setMasterPrompt,
 		setWriteMode,
 		updateMemory,
 		type Memory,
@@ -22,6 +25,8 @@
 	const t = getT();
 	let items = $state<Memory[]>([]);
 	let writeMode = $state<WriteMode>('ask');
+	let masterPrompt = $state('');
+	let masterPromptDraft = $state('');
 	let draft = $state('');
 	let editingId = $state<string | null>(null);
 	let editValue = $state('');
@@ -31,7 +36,8 @@
 
 	onMount(async () => {
 		try {
-			[items, writeMode] = await Promise.all([listMemories(), getWriteMode()]);
+			[items, writeMode, masterPrompt] = await Promise.all([listMemories(), getWriteMode(), getMasterPrompt()]);
+			masterPromptDraft = masterPrompt;
 		} catch {
 			error = t('memory.error');
 		} finally {
@@ -84,6 +90,22 @@
 		});
 	};
 	let pendingDelete = $state<Memory | null>(null);
+	let confirmPromptReset = $state(false);
+
+	const saveMasterPrompt = () => {
+		void run(async () => {
+			masterPrompt = await setMasterPrompt(masterPromptDraft);
+			masterPromptDraft = masterPrompt;
+		});
+	};
+
+	const resetPrompt = () => {
+		confirmPromptReset = false;
+		void run(async () => {
+			masterPrompt = await resetMasterPrompt();
+			masterPromptDraft = masterPrompt;
+		});
+	};
 </script>
 
 <svelte:head><title>{t('memory.title')} · {t('app.name')}</title></svelte:head>
@@ -100,6 +122,22 @@
 			<Label for="write-mode-allow" class="min-h-11 font-normal"><RadioGroupItem id="write-mode-allow" value="allow" class="border-muted-foreground" />{t('memory.writeModeAllow')}</Label>
 		</RadioGroup>
 	</div>
+
+	<section class="glass-inset grid gap-2 px-4 py-3.5" aria-labelledby="master-prompt-heading">
+		<div>
+			<h2 id="master-prompt-heading" class="m-0 font-semibold">{t('memory.masterPromptTitle')}</h2>
+			<p class="m-0 text-sm text-muted-foreground">{t('memory.masterPromptHelp')}</p>
+		</div>
+		<div class="grid gap-1.5">
+			<Label for="master-prompt" class="font-semibold">{t('memory.masterPromptLabel')}</Label>
+			<Textarea id="master-prompt" bind:value={masterPromptDraft} rows={7} maxlength={5000} disabled={loading || busy} class="field-sizing-fixed min-h-0 resize-y" />
+			<p class="m-0 text-right text-sm text-muted-foreground" aria-live="polite">{t('memory.masterPromptCount', { count: masterPromptDraft.length, max: 5000 })}</p>
+		</div>
+		<div class="flex flex-wrap gap-2">
+			<Button type="button" disabled={loading || busy || !masterPromptDraft.trim() || masterPromptDraft === masterPrompt} onclick={saveMasterPrompt}>{t('memory.masterPromptSave')}</Button>
+			<Button type="button" variant="outline" disabled={loading || busy} onclick={() => confirmPromptReset = true}>{t('memory.masterPromptReset')}</Button>
+		</div>
+	</section>
 
 	<p class="m-0 text-sm text-muted-foreground">{t('memory.intro')}</p>
 	<form class="grid justify-items-start gap-2.5" onsubmit={add}>
@@ -149,4 +187,14 @@
 	cancelLabel={t('memory.cancel')}
 	onconfirm={() => { const item = pendingDelete; pendingDelete = null; if (item) void remove(item); }}
 	oncancel={() => pendingDelete = null}
+/>
+
+<ConfirmDialog
+	open={confirmPromptReset}
+	title={t('memory.masterPromptReset')}
+	description={t('memory.masterPromptConfirmReset')}
+	confirmLabel={t('memory.masterPromptReset')}
+	cancelLabel={t('memory.cancel')}
+	onconfirm={resetPrompt}
+	oncancel={() => confirmPromptReset = false}
 />
