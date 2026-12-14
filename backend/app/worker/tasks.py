@@ -70,6 +70,22 @@ async def transcribe_memo_job(user_id: str, memo_id: str) -> None:
     await process_memo_job(user_id, memo_id)
 
 
+@broker.task(task_name="chat.transcribe_dictation")
+async def transcribe_dictation_job(user_id: str, dictation_id: str) -> None:
+    from app.ai.deps import get_transcription_provider
+    from app.services.chat_audio import process_dictation_job
+    from app.storage.deps import build_storage
+
+    try:
+        provider = get_transcription_provider()
+    except HTTPException:
+        from app.services.chat_audio import fail_dictation
+
+        await fail_dictation(user_id, dictation_id, "AI_NOT_CONFIGURED", build_storage())
+        return
+    await process_dictation_job(user_id, dictation_id, build_storage(), provider)
+
+
 @broker.task(task_name="sessions.purge_expired", schedule=[{"cron": "15 3 * * *"}])
 async def purge_expired_auth_sessions() -> int:
     """Remove expired sessions once per day at 03:15 UTC."""
@@ -121,6 +137,17 @@ async def recover_stuck_memos(now: datetime, timeout_seconds: int) -> int:
 async def recover_stuck_memo_jobs() -> int:
     settings = get_settings()
     return await recover_stuck_memos(datetime.now(UTC), settings.memo_transcription_timeout_seconds)
+
+
+@broker.task(task_name="chat.recover_dictations", schedule=[{"cron": "*/5 * * * *"}])
+async def recover_stuck_dictation_jobs() -> int:
+    from app.services.chat_audio import recover_stuck_dictations
+    from app.storage.deps import build_storage
+
+    settings = get_settings()
+    return await recover_stuck_dictations(
+        datetime.now(UTC), settings.memo_transcription_timeout_seconds, build_storage()
+    )
 
 
 async def process_due_reminders(redis: RedisPublisher, now: datetime) -> dict[str, list[str]]:

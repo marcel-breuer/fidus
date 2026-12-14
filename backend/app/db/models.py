@@ -308,6 +308,33 @@ class Memo(TimestampMixin, Base):
     speech_key: Mapped[str | None] = mapped_column(String(255))
 
 
+class Dictation(TimestampMixin, Base):
+    """Temporary owner-scoped state for an asynchronous chat dictation."""
+
+    __tablename__ = "dictations"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'transcribing', 'ready', 'failed')", name="dictation_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(26), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    conversation_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("conversations.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    audio_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    language: Mapped[str | None] = mapped_column(String(10))
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    total_segments: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    transcript: Mapped[str | None] = mapped_column(Text)
+    error_code: Mapped[str | None] = mapped_column(String(50))
+
+
 class Chunk(Base):
     __tablename__ = "chunks"
     __table_args__ = (

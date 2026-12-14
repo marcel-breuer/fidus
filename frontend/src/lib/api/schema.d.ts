@@ -558,6 +558,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversations/{conversation_id}/dictation/{dictation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Dictation */
+        get: operations["get_dictation_api_v1_conversations__conversation_id__dictation__dictation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/conversations/{conversation_id}/messages": {
         parameters: {
             query?: never;
@@ -1580,10 +1597,29 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** DictationJobOut */
+        DictationJobOut: {
+            /** Error Code */
+            error_code?: string | null;
+            /** Id */
+            id: string;
+            /** Progress */
+            progress: number;
+            /** Status */
+            status: string;
+            /** Text */
+            text?: string | null;
+            /** Total Segments */
+            total_segments: number;
+        };
         /** DictationOut */
         DictationOut: {
+            /** Id */
+            id?: string | null;
+            /** Status */
+            status?: string | null;
             /** Text */
-            text: string;
+            text?: string | null;
         };
         /** DocumentStatusOut */
         DocumentStatusOut: {
@@ -3574,6 +3610,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_dictation_api_v1_conversations__conversation_id__dictation__dictation_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+                dictation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationJobOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

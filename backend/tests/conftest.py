@@ -200,8 +200,12 @@ async def client(
     async def skip_memo_queue(user_id: str, memo_id: str) -> None:
         return None
 
+    async def skip_dictation_queue(user_id: str, dictation_id: str) -> None:
+        return None
+
     monkeypatch.setattr("app.services.indexing.enqueue_index_document", skip_index_queue)
     monkeypatch.setattr("app.services.audio.enqueue_memo", skip_memo_queue)
+    monkeypatch.setattr("app.services.chat_audio.enqueue_dictation", skip_dictation_queue)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c

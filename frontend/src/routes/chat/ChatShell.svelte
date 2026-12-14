@@ -18,7 +18,7 @@
 		type Conversation,
 		type StreamEvent
 	} from '#lib/api/chat.ts';
-	import { pickRecorderFormat } from '#lib/api/audio.ts';
+	import { MAX_MEMO_BYTES, pickRecorderFormat } from '#lib/api/audio.ts';
 	import { MAX_CHAT_MESSAGE_LENGTH, shouldShowTranscriptShortened, takeTranscriptPrefill } from '#lib/chat-transcript.ts';
 	import { actionSummary, decideAction, fileSourceHref, listActions, parseSources, safeHref, type AgentAction } from '#lib/api/agent.ts';
 	import { renderMarkdown } from '#lib/markdown.ts';
@@ -64,12 +64,18 @@
 	let dictating = $state(false);
 	let dictationError = $state(false);
 	let dictationQuotaExceeded = $state(false);
+	let dictationTooLarge = $state(false);
+	let recordingSeconds = $state(0);
+	let dictationProgress = $state<{ current: number; total: number } | null>(null);
 	let speechLoadingId = $state('');
 	let speechErrorId = $state('');
 	let recorder: MediaRecorder | null = null;
 	let recordingStream: MediaStream | null = null;
 	let recordingChunks: Blob[] = [];
-	let recordingTimer: ReturnType<typeof setTimeout> | null = null;
+	let recordingTimer: ReturnType<typeof setInterval> | null = null;
+	let recordingStartedAt = 0;
+	let recordingBytes = 0;
+	let recordingExceededLimit = false;
 	let initialId = untrack(() => conversationId);
 
 	onMount(() => {
@@ -84,7 +90,7 @@
 		void load();
 	});
 	onDestroy(() => {
-		if (recordingTimer) clearTimeout(recordingTimer);
+		if (recordingTimer) clearInterval(recordingTimer);
 		if (recorder) {
 			recorder.onstop = null;
 			if (recorder.state === 'recording') recorder.stop();
@@ -312,6 +318,8 @@
 		}
 		dictationError = false;
 		dictationQuotaExceeded = false;
+		dictationTooLarge = false;
+		dictationProgress = null;
 		dictating = true;
 		try {
 			if (!activeId) {
@@ -322,12 +330,27 @@
 			}
 			recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true });
 			recordingChunks = [];
+			recordingBytes = 0;
+			recordingExceededLimit = false;
 			recorder = new MediaRecorder(recordingStream, { mimeType: format.mime });
-			recorder.ondataavailable = (event) => { if (event.data.size) recordingChunks.push(event.data); };
+			recorder.ondataavailable = (event) => {
+				if (!event.data.size) return;
+				recordingBytes += event.data.size;
+				if (recordingBytes > MAX_MEMO_BYTES) {
+					recordingExceededLimit = true;
+					stopDictation();
+					return;
+				}
+				recordingChunks.push(event.data);
+			};
 			recorder.onstop = () => { void finishDictation(format.extension); };
-			recorder.start();
+			recorder.start(1000);
 			recording = true;
-			recordingTimer = setTimeout(stopDictation, 59_000);
+			recordingStartedAt = Date.now();
+			recordingSeconds = 0;
+			recordingTimer = setInterval(() => {
+				recordingSeconds = Math.floor((Date.now() - recordingStartedAt) / 1000);
+			}, 1000);
 		} catch (error) {
 			dictationError = true;
 			dictationQuotaExceeded = error instanceof ChatRequestError && error.code === 'QUOTA_EXCEEDED';
@@ -337,7 +360,7 @@
 	}
 
 	function stopDictation() {
-		if (recordingTimer) clearTimeout(recordingTimer);
+		if (recordingTimer) clearInterval(recordingTimer);
 		recordingTimer = null;
 		if (recorder?.state === 'recording') recorder.stop();
 		recording = false;
@@ -352,20 +375,32 @@
 		const blob = new Blob(recordingChunks, { type: recorder?.mimeType || 'audio/webm' });
 		releaseRecordingStream();
 		recorder = null;
+		if (recordingExceededLimit) {
+			dictationError = true;
+			dictationTooLarge = true;
+			dictating = false;
+			return;
+		}
 		if (!blob.size || !activeId) {
 			dictationError = true;
 			dictating = false;
 			return;
 		}
 		try {
-			const transcript = await transcribeDictation(activeId, new File([blob], `dictation${extension}`, { type: blob.type }));
+			const transcript = await transcribeDictation(
+				activeId,
+				new File([blob], `dictation${extension}`, { type: blob.type }),
+				(current, total) => { dictationProgress = total ? { current, total } : null; }
+			);
 			draft = `${draft.trimEnd()}${draft.trim() ? ' ' : ''}${transcript}`;
 			await tick();
 			composer?.focus();
-		} catch {
+		} catch (error) {
 			dictationError = true;
+			dictationQuotaExceeded = error instanceof ChatRequestError && error.code === 'QUOTA_EXCEEDED';
 		} finally {
 			dictating = false;
+			dictationProgress = null;
 		}
 	}
 
@@ -547,7 +582,9 @@
 			<Label class="sr-only" for="chat-composer">{t('chat.composer')}</Label>
 			<Textarea id="chat-composer" bind:ref={composer} bind:value={draft} class="field-sizing-fixed min-h-0 resize-y" rows={3} maxlength={MAX_CHAT_MESSAGE_LENGTH} placeholder={t('chat.placeholder')} disabled={streaming} onkeydown={composerKeydown} oninput={composerInput} />
 			{#if transcriptShortened}<p class="m-0 text-muted-foreground" role="status">{t('chat.transcriptShortened')}</p>{/if}
-			{#if dictationError}{@render failure(t(dictationQuotaExceeded ? 'common.quotaExceeded' : 'chat.dictationError'))}{/if}
+			{#if dictationError}{@render failure(t(dictationQuotaExceeded ? 'common.quotaExceeded' : dictationTooLarge ? 'chat.dictationTooLarge' : 'chat.dictationError'))}{/if}
+			{#if recording}<p class="m-0 text-muted-foreground" role="status" aria-live="off">{t('chat.recordingTime', { time: `${Math.floor(recordingSeconds / 60).toString().padStart(2, '0')}:${(recordingSeconds % 60).toString().padStart(2, '0')}` })}</p>{/if}
+			{#if dictating && !recording}<p class="m-0 text-muted-foreground" role="status" aria-live="polite">{dictationProgress ? t('chat.dictationProgress', dictationProgress) : t('chat.transcribing')}</p>{/if}
 			<Label for="chat-attachments">{t('chat.attachments')}</Label>
 			<Input id="chat-attachments" type="file" accept=".pdf,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp" multiple disabled={streaming} onchange={(event) => {
 				const selected = Array.from(event.currentTarget.files ?? []);

@@ -150,15 +150,41 @@ export async function uploadAttachment(conversationId: string, file: File): Prom
 	return await response.json() as { id: string; filename: string };
 }
 
-/** Transcribe a short recording for the composer without creating a memo. */
-export async function transcribeDictation(conversationId: string, file: File): Promise<string> {
+export type DictationJob = {
+	id: string;
+	status: 'pending' | 'transcribing' | 'ready' | 'failed';
+	progress: number;
+	total_segments: number;
+	text: string | null;
+	error_code: string | null;
+};
+
+/** Transcribe a recording for the composer without creating a memo. */
+export async function transcribeDictation(
+	conversationId: string,
+	file: File,
+	onProgress: (progress: number, total: number) => void = () => {}
+): Promise<string> {
 	const form = new FormData();
 	form.append('file', file, file.name);
 	const response = await fetch(`/api/v1/conversations/${encodeURIComponent(conversationId)}/dictation`, {
 		method: 'POST', headers: csrfHeaders(), body: form
 	});
 	await assertChatRequestOk(response);
-	return (await response.json() as { text: string }).text;
+	const result = await response.json() as { text?: string | null; id?: string | null };
+	if (result.text) return result.text;
+	if (!result.id) throw new Error('Invalid dictation response');
+	while (true) {
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+		const poll = await fetch(
+			`/api/v1/conversations/${encodeURIComponent(conversationId)}/dictation/${encodeURIComponent(result.id)}`
+		);
+		await assertChatRequestOk(poll);
+		const job = await poll.json() as DictationJob;
+		onProgress(job.progress, job.total_segments);
+		if (job.status === 'ready' && job.text) return job.text;
+		if (job.status === 'failed') throw new ChatRequestError(422, job.error_code);
+	}
 }
 
 /** Fetch speech for an assistant message; the server caches the WAV by message. */
