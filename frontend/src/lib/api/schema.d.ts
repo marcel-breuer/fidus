@@ -712,7 +712,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/files/nodes/{node_id}/text": {
+    "/api/v1/files/nodes/{node_id}/restore": {
         parameters: {
             query?: never;
             header?: never;
@@ -720,6 +720,24 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
+        /** Post Restore Text File */
+        post: operations["post_restore_text_file_api_v1_files_nodes__node_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/nodes/{node_id}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Text File */
+        get: operations["get_text_file_api_v1_files_nodes__node_id__text_get"];
         /** Put Text File */
         put: operations["put_text_file_api_v1_files_nodes__node_id__text_put"];
         post?: never;
@@ -2010,6 +2028,33 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** TextFileContentOut */
+        TextFileContentOut: {
+            /** Content */
+            content: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Parent Id */
+            parent_id: string | null;
+            /** Size Bytes */
+            size_bytes?: number | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
         /** TextFileCreate */
         TextFileCreate: {
             /** Content */
@@ -2044,10 +2089,19 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** TextFileRestore */
+        TextFileRestore: {
+            /** Expected Version */
+            expected_version: number;
+            /** Version */
+            version: number;
+        };
         /** TextFileUpdate */
         TextFileUpdate: {
             /** Content */
             content: string;
+            /** Expected Version */
+            expected_version?: number | null;
         };
         /** TokenCreate */
         TokenCreate: {
@@ -3849,6 +3903,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentStatusOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_restore_text_file_api_v1_files_nodes__node_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TextFileRestore"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TextFileOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_text_file_api_v1_files_nodes__node_id__text_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TextFileContentOut"];
                 };
             };
             /** @description Validation Error */

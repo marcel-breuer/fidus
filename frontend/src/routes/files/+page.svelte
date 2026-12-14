@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import {
 		buildBreadcrumbs, createFolder as createFolderRequest, deleteNode, formatFileSize,
-		listFileNodes, listFileVersions, renameNode, uploadFile, validateFile,
+		getTextFile, listFileNodes, listFileVersions, renameNode, restoreTextVersion, saveTextFile, uploadFile, validateFile,
 		type FileNode, type FileVersion
 	} from '#lib/api/files.ts';
 	import { debounce, getDocumentStatus, groupCitations, reindexDocument, searchKnowledge, type Citation, type DocumentStatus } from '#lib/api/knowledge.ts';
@@ -18,7 +18,10 @@
 	import ConfirmDialog from '#lib/components/app/ConfirmDialog.svelte';
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
+	import { Textarea } from '#lib/components/ui/textarea/index.ts';
+	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import * as Table from '#lib/components/ui/table/index.ts';
+	import { renderMarkdown } from '#lib/markdown.ts';
 
 	const t = getT();
 	let items = $state<FileNode[]>([]);
@@ -37,6 +40,15 @@
 	let searchLoading = $state(false);
 	let searchError = $state(false);
 	let uploadStates = $state<{ id: number; name: string; progress: number; state: 'uploading' | 'done' | 'error'; reason?: string }[]>([]);
+	let editorFile = $state<FileNode | null>(null);
+	let editorVersion = $state(0);
+	let editorOriginal = $state('');
+	let editorContent = $state('');
+	let editorLoading = $state(false);
+	let editorSaving = $state(false);
+	let editorError = $state('');
+	let pendingDiscard = $state(false);
+	let editorDirty = $derived(editorContent !== editorOriginal);
 	let uploadCounter = 0;
 	let folderId = $derived(page.url.searchParams.get('folder'));
 	let breadcrumbs = $derived(buildBreadcrumbs(folderId, knownFolders, t('files.root')));
@@ -53,7 +65,7 @@
 	}, 300);
 
 	function messageFor(code: string): string {
-		const keys: Record<string, 'files.invalidName' | 'files.unsupportedType' | 'files.nameConflict' | 'files.notFound' | 'files.moveCycle' | 'files.uploadTooLarge' | 'common.rateLimited'> = {
+		const keys: Record<string, 'files.invalidName' | 'files.unsupportedType' | 'files.nameConflict' | 'files.notFound' | 'files.moveCycle' | 'files.uploadTooLarge' | 'files.versionConflict' | 'files.versionNotFound' | 'files.contentUnavailable' | 'common.rateLimited'> = {
 			INVALID_NAME: 'files.invalidName',
 			UNSUPPORTED_TYPE: 'files.unsupportedType',
 			NAME_CONFLICT: 'files.nameConflict',
@@ -61,7 +73,10 @@
 			NODE_NOT_FOUND: 'files.notFound',
 			MOVE_CYCLE: 'files.moveCycle',
 			FILE_TOO_LARGE: 'files.uploadTooLarge',
-			RATE_LIMITED: 'common.rateLimited'
+			RATE_LIMITED: 'common.rateLimited',
+			VERSION_CONFLICT: 'files.versionConflict',
+			VERSION_NOT_FOUND: 'files.versionNotFound',
+			CONTENT_UNAVAILABLE: 'files.contentUnavailable'
 		};
 		return t(keys[code] ?? 'files.error');
 	}
@@ -189,7 +204,93 @@
 		try { versions = { ...versions, [item.id]: await listFileVersions(item.id) }; }
 		catch (cause) { error = messageFor(cause instanceof Error ? cause.message : ''); }
 	}
+
+	function isTextFile(item: FileNode): boolean {
+		return item.kind === 'file' && /\.(md|markdown|txt)$/i.test(item.name);
+	}
+
+	async function openEditor(item: FileNode) {
+		editorFile = item;
+		editorLoading = true;
+		editorError = '';
+		try {
+			const file = await getTextFile(item.id);
+			editorVersion = file.version;
+			editorOriginal = file.content;
+			editorContent = file.content;
+		} catch (cause) {
+			editorError = messageFor(cause instanceof Error ? cause.message : '');
+		} finally { editorLoading = false; }
+	}
+
+	function requestEditorClose() {
+		if (editorDirty && !editorLoading) pendingDiscard = true;
+		else editorFile = null;
+	}
+
+	function discardEditorChanges() {
+		pendingDiscard = false;
+		editorFile = null;
+	}
+
+	async function reloadEditor() {
+		if (!editorFile) return;
+		editorLoading = true;
+		editorError = '';
+		try {
+			const file = await getTextFile(editorFile.id);
+			editorVersion = file.version;
+			editorOriginal = file.content;
+			editorContent = file.content;
+		} catch (cause) {
+			editorError = messageFor(cause instanceof Error ? cause.message : '');
+		} finally { editorLoading = false; }
+	}
+
+	async function saveEditor() {
+		if (!editorFile || !editorDirty || editorSaving || editorLoading) return;
+		editorSaving = true;
+		editorError = '';
+		try {
+			await saveTextFile(editorFile.id, editorContent, editorVersion);
+			const fileId = editorFile.id;
+			editorFile = null;
+			versions = Object.fromEntries(Object.entries(versions).filter(([id]) => id !== fileId));
+			await refresh();
+		} catch (cause) {
+			editorError = messageFor(cause instanceof Error ? cause.message : '');
+		} finally { editorSaving = false; }
+	}
+
+	async function restoreVersion(item: FileNode, version: FileVersion) {
+		error = '';
+		try {
+			const known = versions[item.id] ?? await listFileVersions(item.id);
+			const latestVersion = known[0]?.version;
+			if (latestVersion === undefined) throw new Error('NODE_NOT_FOUND');
+			await restoreTextVersion(item.id, version.version, latestVersion);
+			versions = { ...versions, [item.id]: await listFileVersions(item.id) };
+			await refresh();
+		} catch (cause) {
+			error = messageFor(cause instanceof Error ? cause.message : '');
+		}
+	}
+
+	function handleEditorKeydown(event: KeyboardEvent) {
+		if (editorFile && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+			event.preventDefault();
+			void saveEditor();
+		}
+	}
+
+	function handleBeforeUnload(event: BeforeUnloadEvent) {
+		if (!editorDirty) return;
+		event.preventDefault();
+		event.returnValue = '';
+	}
 </script>
+
+<svelte:window onkeydown={handleEditorKeydown} onbeforeunload={handleBeforeUnload} />
 
 <svelte:head><title>{t('files.title')} · {t('app.name')}</title></svelte:head>
 <Card class="gap-4 p-[clamp(1rem,3vw,1.5rem)]">
@@ -263,9 +364,10 @@
 							<div class="mt-1 flex flex-wrap items-center gap-2.5">
 								{#if editingId !== item.id}<Button type="button" variant="outline" onclick={() => beginRename(item)}>{t('files.rename')}</Button>{/if}
 								{#if item.kind === 'file'}
+									{#if isTextFile(item)}<Button type="button" variant="outline" onclick={() => void openEditor(item)}>{t('files.edit')}</Button>{/if}
 									{#if documentStates[item.id]}<span class="my-1 text-muted-foreground [overflow-wrap:anywhere]" role="status">{statusLabel(documentStates[item.id])}</span>{#if documentStates[item.id].status === 'failed'}<Button type="button" variant="outline" onclick={() => reindex(item)}>{t('files.reindex')}</Button>{/if}{/if}
 									<Button variant="outline" href={`/api/v1/files/nodes/${encodeURIComponent(item.id)}/download`}>{t('files.download')}</Button>
-									<Collapsible class="self-center" onOpenChange={(open) => { if (open) void loadVersions(item); }}><CollapsibleTrigger class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md bg-transparent p-0 text-left text-inherit focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&[data-state=open]>svg]:rotate-90"><ChevronRightIcon class="size-4 shrink-0 transition-transform" aria-hidden="true" />{t('files.versions')}</CollapsibleTrigger><CollapsibleContent>{#if versions[item.id]}<ol class="min-w-[min(18rem,75vw)] pl-5">{#each versions[item.id] as version (version.id)}<li class="grid gap-1 py-1"><a class="text-primary underline" href={`/api/v1/files/nodes/${encodeURIComponent(item.id)}/download?version=${version.version}`}>{t('files.versions')} {version.version}</a><span class="text-muted-foreground">{formatFileSize(version.size_bytes, page.data.locale)} · {formatDate(page.data.locale, new Date(version.created_at))}</span></li>{/each}</ol>{/if}</CollapsibleContent></Collapsible>
+									<Collapsible class="self-center" onOpenChange={(open) => { if (open) void loadVersions(item); }}><CollapsibleTrigger class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md bg-transparent p-0 text-left text-inherit focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&[data-state=open]>svg]:rotate-90"><ChevronRightIcon class="size-4 shrink-0 transition-transform" aria-hidden="true" />{t('files.versions')}</CollapsibleTrigger><CollapsibleContent>{#if versions[item.id]}<ol class="min-w-[min(18rem,75vw)] pl-5">{#each versions[item.id] as version (version.id)}<li class="grid gap-1 py-1"><div class="flex flex-wrap items-center gap-2"><a class="text-primary underline" href={`/api/v1/files/nodes/${encodeURIComponent(item.id)}/download?version=${version.version}`}>{t('files.versions')} {version.version}</a>{#if isTextFile(item) && version.version !== versions[item.id][0]?.version}<Button type="button" size="sm" variant="outline" onclick={() => void restoreVersion(item, version)}>{t('files.restoreVersion')}</Button>{/if}</div><span class="text-muted-foreground">{formatFileSize(version.size_bytes, page.data.locale)} · {formatDate(page.data.locale, new Date(version.created_at))}</span></li>{/each}</ol>{/if}</CollapsibleContent></Collapsible>
 								{/if}
 								<Button type="button" variant="outline" onclick={() => pendingDelete = item}>{t('files.delete')}</Button>
 							</div>
@@ -278,6 +380,38 @@
 		</Table.Root>
 	{/if}
 </Card>
+
+<Dialog.Root open={editorFile !== null} onOpenChange={(open) => { if (!open) requestEditorClose(); }}>
+	<Dialog.Content class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-5xl" closeLabel={t('files.closeEditor')}>
+		<Dialog.Header>
+			<Dialog.Title>{t('files.editTitle', { name: editorFile?.name ?? '' })}</Dialog.Title>
+			<Dialog.Description>{t('files.editorDescription', { version: editorVersion })}</Dialog.Description>
+		</Dialog.Header>
+		{#if editorLoading}<p role="status" class="m-0">{t('files.loadingContent')}</p>
+		{:else if editorFile}
+			{#if editorError}<Alert variant="destructive"><AlertDescription class="text-foreground">{editorError}</AlertDescription></Alert>{#if editorError === t('files.versionConflict')}<Button type="button" variant="outline" onclick={() => void reloadEditor()}>{t('files.reloadLatest')}</Button>{/if}{/if}
+			<div class="grid gap-4 md:grid-cols-2">
+				<div class="grid min-w-0 gap-1.5"><Label for="file-editor" class="font-semibold">{t('files.editorLabel')}</Label><Textarea id="file-editor" bind:value={editorContent} disabled={editorSaving} spellcheck class="min-h-[45dvh] resize-y font-mono text-sm" /></div>
+				<section class="grid min-w-0 content-start gap-1.5" aria-labelledby="file-preview-heading"><h2 id="file-preview-heading" class="m-0 text-sm font-semibold">{t('files.preview')}</h2><div class="glass-inset min-h-[45dvh] overflow-auto rounded-lg p-3 [overflow-wrap:anywhere]">{@html renderMarkdown(editorContent)}</div></section>
+			</div>
+			<Dialog.Footer>
+				{#if editorDirty}<span class="mr-auto text-muted-foreground" role="status">{t('files.unsavedChanges')}</span>{/if}
+				<Button type="button" variant="outline" onclick={requestEditorClose}>{t('files.cancel')}</Button>
+				<Button type="button" disabled={!editorDirty || editorSaving} onclick={() => void saveEditor()}>{editorSaving ? t('files.saving') : t('files.save')}</Button>
+			</Dialog.Footer>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<ConfirmDialog
+	open={pendingDiscard}
+	title={t('files.discardTitle')}
+	description={t('files.discardDescription')}
+	confirmLabel={t('files.discardChanges')}
+	cancelLabel={t('files.keepEditing')}
+	onconfirm={discardEditorChanges}
+	oncancel={() => pendingDiscard = false}
+/>
 
 <ConfirmDialog
 	open={pendingDelete !== null}

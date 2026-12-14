@@ -116,13 +116,59 @@ async def test_create_and_update_text_file_rest_operations(client: httpx.AsyncCl
     })
     assert created.status_code == 201
     assert created.json()["name"] == "draft.md" and created.json()["version"] == 1
+    current = await client.get(f"/api/v1/files/nodes/{created.json()['id']}/text")
+    assert current.status_code == 200
+    assert current.json()["content"] == "first version" and current.json()["version"] == 1
     updated = await client.put(
-        f"/api/v1/files/nodes/{created.json()['id']}/text", json={"content": "second version"}
+        f"/api/v1/files/nodes/{created.json()['id']}/text",
+        json={"content": "second version", "expected_version": 1},
     )
     assert updated.status_code == 200 and updated.json()["version"] == 2
+    conflict = await client.put(
+        f"/api/v1/files/nodes/{created.json()['id']}/text",
+        json={"content": "stale edit", "expected_version": 1},
+    )
+    assert conflict.status_code == 409 and conflict.json()["detail"] == "VERSION_CONFLICT"
+    restored = await client.post(
+        f"/api/v1/files/nodes/{created.json()['id']}/restore",
+        json={"version": 1, "expected_version": 2},
+    )
+    assert restored.status_code == 200 and restored.json()["version"] == 3
     download = await client.get(f"/api/v1/files/nodes/{created.json()['id']}/download")
-    assert download.content == b"second version"
+    assert download.content == b"first version"
+    versions = await client.get(f"/api/v1/files/nodes/{created.json()['id']}/versions")
+    assert [version["version"] for version in versions.json()] == [3, 2, 1]
+    audit = await client.get("/api/v1/agent/audit")
+    assert audit.status_code == 200
+    assert any(
+        entry["actor"] == "user" and entry["action"] == "file.restore" and entry["target_id"] == created.json()["id"]
+        for entry in audit.json()
+    )
+    status = await client.get(f"/api/v1/files/nodes/{created.json()['id']}/document")
+    assert status.status_code == 200 and status.json()["status"] == "pending"
     assert (await client.post("/api/v1/files/text", json={"name": "draft.pdf", "content": "x"})).status_code == 415
+
+
+async def test_text_editor_cannot_read_or_write_another_users_file(client: httpx.AsyncClient) -> None:
+    await _register_login(client, "files-editor-owner@example.com")
+    created = await client.post("/api/v1/files/text", json={"name": "private.md", "content": "owner text"})
+    node_id = created.json()["id"]
+    assert created.status_code == 201
+
+    await _register_login(client, "files-editor-other@example.com")
+    assert (await client.get(f"/api/v1/files/nodes/{node_id}/text")).status_code == 404
+    assert (
+        await client.put(
+            f"/api/v1/files/nodes/{node_id}/text",
+            json={"content": "unauthorized", "expected_version": 1},
+        )
+    ).status_code == 404
+    assert (
+        await client.post(
+            f"/api/v1/files/nodes/{node_id}/restore",
+            json={"version": 1, "expected_version": 1},
+        )
+    ).status_code == 404
 
 
 async def test_move_cycle_into_file_and_cross_user_routes(client: httpx.AsyncClient) -> None:

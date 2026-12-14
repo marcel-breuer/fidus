@@ -50,7 +50,7 @@ Chat Stage 3 (`Refs #18`) implements durable memories (view, add, edit, delete a
 - Folder and file browser, files created by the user or by the agent
 - Content feeds the RAG index
 
-Stage 1 (`Refs #19`) implements the user-facing file tree, local volume storage, streamed uploads, versions and downloads. Stage 2 (`Refs #19`) implements plain text, Markdown, PDF and DOCX extraction; overlap-aware chunks and configured embeddings; per-user document/chunk tables; a background indexing job with retry; hybrid vector/full-text retrieval with file/version/position/snippet citations; and localized indexing status plus search in the Files page. Agent-created files, citations in chat answers and chat attachments are implemented.
+Stage 1 (`Refs #19`) implements the user-facing file tree, local volume storage, streamed uploads, versions and downloads. Stage 2 (`Refs #19`) implements plain text, Markdown, PDF and DOCX extraction; overlap-aware chunks and configured embeddings; per-user document/chunk tables; a background indexing job with retry; hybrid vector/full-text retrieval with file/version/position/snippet citations; and localized indexing status plus search in the Files page. Markdown and text files can be edited with a rendered preview; saves use optimistic version checks, add a version, and queue indexing. Earlier text versions can be restored as a new, user-audited version. Agent-created files, citations in chat answers and chat attachments are implemented.
 
 ### Tasks module
 - Implemented: user-scoped tasks with notes, due date, reminder time, completion/reopen, soft deletion and open/done/all filtering.
