@@ -7,54 +7,63 @@ export type AIFunction = components['schemas']['AIFunction'];
 export type FunctionSettings = components['schemas']['FunctionSettingsOut'];
 export type ConnectionTest = components['schemas']['ConnectionTestOut'];
 
-function assertOk(response: Response): void {
-	if (!response.ok) throw new Error(`AI settings request failed: ${response.status}`);
+export class AISettingsApiError extends Error {
+	constructor(readonly status: number, readonly code: string | null) {
+		super(`AI settings request failed: ${status}`);
+		this.name = 'AISettingsApiError';
+	}
+}
+
+function assertOk(response: Response, body?: unknown): void {
+	if (response.ok) return;
+	const detail = typeof body === 'object' && body !== null && 'detail' in body ? body.detail : null;
+	throw new AISettingsApiError(response.status, typeof detail === 'string' ? detail : null);
 }
 
 export function createAISettingsApi(fetchImpl: typeof fetch = fetch, baseUrl = '') {
 	const api = createApiClient(fetchImpl, baseUrl);
 	return {
 		async getAISettings(): Promise<AISettings> {
-			const { data, response } = await api.GET('/api/v1/ai-settings');
-			assertOk(response);
+			const { data, error, response } = await api.GET('/api/v1/ai-settings');
+			assertOk(response, error);
 			return data as AISettings;
 		},
 		async saveAIKey(provider: AIProvider, apiKey: string): Promise<void> {
-			const { response } = await api.PUT('/api/v1/ai-settings/keys/{provider}', {
+			const { error, response } = await api.PUT('/api/v1/ai-settings/keys/{provider}', {
 				params: { path: { provider } },
 				body: { api_key: apiKey }
 			});
-			assertOk(response);
+			assertOk(response, error);
 		},
 		async deleteAIKey(provider: AIProvider): Promise<void> {
-			const { response } = await api.DELETE('/api/v1/ai-settings/keys/{provider}', {
+			const { error, response } = await api.DELETE('/api/v1/ai-settings/keys/{provider}', {
 				params: { path: { provider } }
 			});
-			assertOk(response);
+			assertOk(response, error);
 		},
 		async saveAIFunction(
 			fn: AIFunction,
 			settings: Pick<FunctionSettings, 'provider' | 'model' | 'enabled'>
 		): Promise<FunctionSettings> {
-			const { data, response } = await api.PUT('/api/v1/ai-settings/functions/{function}', {
+			const { data, error, response } = await api.PUT('/api/v1/ai-settings/functions/{function}', {
 				params: { path: { function: fn } },
 				body: { provider: settings.provider, model: settings.model, enabled: settings.enabled }
 			});
-			assertOk(response);
+			assertOk(response, error);
 			return data as FunctionSettings;
 		},
 		async resetAIFunction(fn: AIFunction): Promise<FunctionSettings> {
-			const { data, response } = await api.DELETE('/api/v1/ai-settings/functions/{function}', {
+			const { data, error, response } = await api.DELETE('/api/v1/ai-settings/functions/{function}', {
 				params: { path: { function: fn } }
 			});
-			assertOk(response);
+			assertOk(response, error);
 			return data as FunctionSettings;
 		},
 		async testAIConnection(fn: AIFunction): Promise<ConnectionTest> {
-			const { data, response } = await api.POST('/api/v1/ai-settings/test-connection/{function}', {
+			const { data, error, response } = await api.POST('/api/v1/ai-settings/test-connection/{function}', {
 				params: { path: { function: fn } }
 			});
-			assertOk(response);
+			assertOk(response, error);
 			return data as ConnectionTest;
 		}
 	};

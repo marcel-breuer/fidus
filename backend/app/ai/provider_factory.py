@@ -18,7 +18,7 @@ from app.ai.openai_provider import (
 )
 from app.ai.providers import ProviderUnavailable, UserKeyRequired
 from app.config import get_settings
-from app.db.models import AIFunction, AIProvider, User, UserAIFunction, UserAIKey
+from app.db.models import AIFunction, AIProvider, User, UserAIFunction, UserAIKey, UserEmbeddingIndex
 from app.services import ai_settings, instance_settings, secrets
 
 
@@ -40,6 +40,8 @@ async def resolve_provider(
     session: AsyncSession,
     user: User,
     function: AIFunction,
+    *,
+    embedding_override: tuple[AIProvider, str] | None = None,
 ) -> Any:
     """Build a provider from owner-scoped settings; plaintext exists only in this factory."""
     setting = await session.scalar(select(UserAIFunction).where(
@@ -51,9 +53,20 @@ async def resolve_provider(
         if not enabled:
             raise ProviderUnavailable
     provider = setting.provider if setting is not None else AIProvider.OPENAI
+    active_embedding_model: str | None = None
+    if function is AIFunction.EMBEDDING:
+        if embedding_override is not None:
+            provider, active_embedding_model = embedding_override
+        else:
+            embedding_index = await session.get(UserEmbeddingIndex, user.id)
+            if embedding_index is not None:
+                provider = embedding_index.active_provider
+                active_embedding_model = embedding_index.active_model
     if provider not in ai_settings.ALLOWED_PROVIDERS[function]:
         raise ProviderUnavailable
-    model = setting.model if setting is not None and setting.model else _defaults(provider)[function]
+    model = active_embedding_model or (
+        setting.model if setting is not None and setting.model else _defaults(provider)[function]
+    )
 
     keys_allowed = await instance_settings.user_keys_allowed(session)
     key_row = None
@@ -81,7 +94,9 @@ async def resolve_provider(
         if function in {AIFunction.CHAT, AIFunction.VISION, AIFunction.SUMMARY}:
             resolved = create_openrouter_chat_provider(api_key, model)
         elif function is AIFunction.EMBEDDING:
-            resolved = create_openai_embedding_provider(api_key, model, ai_settings.OPENROUTER_BASE_URL)
+            resolved = create_openai_embedding_provider(
+                api_key, model, ai_settings.OPENROUTER_BASE_URL, include_dimensions=False
+            )
         elif function is AIFunction.TRANSCRIPTION:
             resolved = create_openai_transcription_provider(api_key, model, ai_settings.OPENROUTER_BASE_URL)
         elif function is AIFunction.SPEECH:

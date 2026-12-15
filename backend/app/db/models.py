@@ -11,6 +11,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -294,6 +295,52 @@ class UserAIFunction(TimestampMixin, Base):
     web_search_enabled: Mapped[bool | None] = mapped_column(Boolean)
 
 
+class UserEmbeddingIndex(TimestampMixin, Base):
+    """Active and requested embedding models for one user's indexed content."""
+
+    __tablename__ = "user_embedding_indexes"
+    __table_args__ = (
+        CheckConstraint("status IN ('queued', 'running', 'completed', 'failed')", name="status"),
+        CheckConstraint("processed_chunks >= 0 AND total_chunks >= 0 AND retry_count >= 0", name="progress"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    active_provider: Mapped[AIProvider] = mapped_column(
+        SAEnum(AIProvider, name="ai_provider", values_callable=lambda enum: [item.value for item in enum]),
+        nullable=False,
+    )
+    active_model: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_provider: Mapped[AIProvider | None] = mapped_column(
+        SAEnum(AIProvider, name="ai_provider", values_callable=lambda enum: [item.value for item in enum]),
+    )
+    target_model: Mapped[str | None] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="completed", server_default="completed")
+    processed_chunks: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    total_chunks: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    error_code: Mapped[str | None] = mapped_column(String(50))
+
+
+class EmbeddingReindexChunk(Base):
+    """Staged replacement vector kept separate until a user's reindex is complete."""
+
+    __tablename__ = "embedding_reindex_chunks"
+    __table_args__ = (ForeignKeyConstraint(
+        ["user_id", "chunk_id"], ["chunks.user_id", "chunks.id"], ondelete="CASCADE",
+    ),)
+
+    user_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    chunk_id: Mapped[str] = mapped_column(String(26), primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(Vector(1536), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class AgentAction(TimestampMixin, Base):
     """A write requested by the agent that waits for the user's decision."""
 
@@ -459,6 +506,7 @@ class Dictation(TimestampMixin, Base):
 class Chunk(Base):
     __tablename__ = "chunks"
     __table_args__ = (
+        UniqueConstraint("user_id", "id", name="uq_chunks_user_id_id"),
         UniqueConstraint("document_id", "position", name="uq_chunks_document_position"),
         Index("ix_chunks_search", "search", postgresql_using="gin"),
         Index(

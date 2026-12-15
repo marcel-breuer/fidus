@@ -851,7 +851,8 @@
                   "PROVIDER_NOT_ALLOWED",
                   "INVALID_API_KEY",
                   "MODEL_UNAVAILABLE",
-                  "CONNECTION_FAILED"
+                  "CONNECTION_FAILED",
+                  "INVALID_EMBEDDING_DIMENSIONS"
                 ],
                 "type": "string"
               },
@@ -1131,6 +1132,47 @@
         "title": "DocumentStatusOut",
         "type": "object"
       },
+      "EmbeddingReindexOut": {
+        "properties": {
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "processed_chunks": {
+            "title": "Processed Chunks",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_chunks": {
+            "title": "Total Chunks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "processed_chunks",
+          "total_chunks",
+          "error_code"
+        ],
+        "title": "EmbeddingReindexOut",
+        "type": "object"
+      },
       "ErrorModel": {
         "properties": {
           "detail": {
@@ -1215,6 +1257,13 @@
       },
       "FunctionSettingsOut": {
         "properties": {
+          "allowed_providers": {
+            "items": {
+              "$ref": "#/components/schemas/AIProvider"
+            },
+            "title": "Allowed Providers",
+            "type": "array"
+          },
           "default_model": {
             "title": "Default Model",
             "type": "string"
@@ -1239,6 +1288,16 @@
           },
           "provider": {
             "$ref": "#/components/schemas/AIProvider"
+          },
+          "reindex": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmbeddingReindexOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1246,7 +1305,8 @@
           "model",
           "default_provider",
           "default_model",
-          "enabled"
+          "enabled",
+          "allowed_providers"
         ],
         "title": "FunctionSettingsOut",
         "type": "object"

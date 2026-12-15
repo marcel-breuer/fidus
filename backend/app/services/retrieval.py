@@ -4,12 +4,13 @@ from dataclasses import dataclass
 from html import escape
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import bindparam, text
+from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.config import get_model_config
+from app.ai.provider_factory import close_provider, resolve_provider
 from app.ai.providers import EmbeddingProvider
-from app.db.models import User
+from app.db.models import AIFunction, User, UserEmbeddingIndex
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,17 @@ def reciprocal_rank_fusion(*ranked: list[dict[str, object]], k: int = 60) -> lis
     return sorted(scores.items(), key=lambda item: (-item[1], item[0]))
 
 
+async def _resolve_active_embedder(
+    session: AsyncSession,
+    user: User,
+    embedder: EmbeddingProvider,
+    owns_embedder: bool,
+) -> EmbeddingProvider:
+    if owns_embedder:
+        await close_provider(embedder)
+    return await resolve_provider(session, user, AIFunction.EMBEDDING)
+
+
 async def search_knowledge(
     session: AsyncSession,
     user: User,
@@ -48,7 +60,6 @@ async def search_knowledge(
     if not phrase:
         return []
     top_k = top_k or get_model_config().retrieval.top_k
-    vector = (await embedder.embed([phrase]))[0]
     source_sql = """
         FROM chunks c JOIN documents d ON d.id = c.document_id
         LEFT JOIN nodes n ON n.id = d.node_id AND n.user_id = :user_id
@@ -78,8 +89,49 @@ async def search_knowledge(
         + " ORDER BY ts_rank(c.search, plainto_tsquery('simple', :query)) DESC, c.id LIMIT :limit"
     )
     params = {"user_id": user.id, "limit": top_k, "include_memos": include_memos}
-    vector_rows = [dict(row) for row in (await session.execute(vector_sql, {**params, "vec": vector})).mappings()]
-    keyword_rows = [dict(row) for row in (await session.execute(keyword_sql, {**params, "query": phrase})).mappings()]
+    query_embedder = embedder
+    owns_embedder = False
+    vector_rows: list[dict[str, object]] = []
+    keyword_rows: list[dict[str, object]] = []
+    for attempt in range(2):
+        state = await session.scalar(
+            select(UserEmbeddingIndex).where(UserEmbeddingIndex.user_id == user.id)
+            .execution_options(populate_existing=True)
+        )
+        if state is not None and (
+            getattr(query_embedder, "provider", None) != state.active_provider
+            or getattr(query_embedder, "model", None) != state.active_model
+        ):
+            query_embedder = await _resolve_active_embedder(
+                session, user, query_embedder, owns_embedder
+            )
+            owns_embedder = True
+        vector = (await query_embedder.embed([phrase]))[0]
+        vector_rows = [
+            dict(row) for row in (await session.execute(vector_sql, {**params, "vec": vector})).mappings()
+        ]
+        keyword_rows = [
+            dict(row) for row in (await session.execute(keyword_sql, {**params, "query": phrase})).mappings()
+        ]
+        latest = await session.scalar(
+            select(UserEmbeddingIndex).where(UserEmbeddingIndex.user_id == user.id)
+            .execution_options(populate_existing=True)
+        )
+        if latest is None or (
+            getattr(query_embedder, "provider", None) == latest.active_provider
+            and getattr(query_embedder, "model", None) == latest.active_model
+        ):
+            break
+        if attempt == 1:
+            if owns_embedder:
+                await close_provider(query_embedder)
+            return []
+        query_embedder = await _resolve_active_embedder(
+            session, user, query_embedder, owns_embedder
+        )
+        owns_embedder = True
+    if owns_embedder:
+        await close_provider(query_embedder)
     merged = reciprocal_rank_fusion(vector_rows, keyword_rows)[:top_k]
     by_id = {str(row["chunk_id"]): row for row in vector_rows + keyword_rows}
     return [

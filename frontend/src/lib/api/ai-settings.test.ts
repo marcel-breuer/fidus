@@ -13,7 +13,8 @@ const connectionErrorMessages = {
 	PROVIDER_NOT_ALLOWED: 'aiSettings.testError.PROVIDER_NOT_ALLOWED',
 	INVALID_API_KEY: 'aiSettings.testError.INVALID_API_KEY',
 	MODEL_UNAVAILABLE: 'aiSettings.testError.MODEL_UNAVAILABLE',
-	CONNECTION_FAILED: 'aiSettings.testError.CONNECTION_FAILED'
+	CONNECTION_FAILED: 'aiSettings.testError.CONNECTION_FAILED',
+	INVALID_EMBEDDING_DIMENSIONS: 'aiSettings.testError.INVALID_EMBEDDING_DIMENSIONS'
 } satisfies Record<ConnectionError, MessageKey>;
 const connectionErrors = [
 	'KEY_NOT_CONFIGURED',
@@ -21,7 +22,8 @@ const connectionErrors = [
 	'PROVIDER_NOT_ALLOWED',
 	'INVALID_API_KEY',
 	'MODEL_UNAVAILABLE',
-	'CONNECTION_FAILED'
+	'CONNECTION_FAILED',
+	'INVALID_EMBEDDING_DIMENSIONS'
 ] as const satisfies readonly ConnectionError[];
 type MissingConnectionError = Exclude<ConnectionError, (typeof connectionErrors)[number]>;
 const allConnectionErrorsAreCovered: [MissingConnectionError] extends [never] ? true : never = true;
@@ -32,7 +34,9 @@ function settingsFixture() {
 		allow_server_key_fallback: true,
 		functions: Object.fromEntries(functions.map((key) => [key, {
 			provider: 'openai', model: `default-${key}`, default_provider: 'openai', default_model: `default-${key}`,
-			enabled: key === 'web_search' ? true : null
+			enabled: key === 'web_search' ? true : null,
+			allowed_providers: ['openai', 'openrouter'],
+			reindex: null
 		}])),
 		providers: { openai: { has_key: false }, openrouter: { has_key: true } }
 	};
@@ -62,6 +66,9 @@ describe('AI settings API', () => {
 		expect(result.allow_user_ai_keys).toBe(true);
 		expect(result.allow_server_key_fallback).toBe(true);
 		expect(result.providers.openrouter.has_key).toBe(true);
+		expect(result.functions.transcription.allowed_providers).toEqual(['openai', 'openrouter']);
+		expect(result.functions.speech.allowed_providers).toEqual(['openai', 'openrouter']);
+		expect(result.functions.web_search.allowed_providers).toEqual(['openai', 'openrouter']);
 		expect(JSON.stringify(result)).not.toContain('secret');
 		expect(requests[0].url).toBe('https://api.test/api/v1/ai-settings');
 	});
@@ -72,7 +79,7 @@ describe('AI settings API', () => {
 			const request = new Request(input, init);
 			requests.push(request);
 			if (request.method === 'DELETE' && request.url.includes('/keys/')) return new Response(null, { status: 204 });
-			return Response.json({ provider: 'openai', model: 'gpt-default', default_provider: 'openai', default_model: 'gpt-default', enabled: null });
+		return Response.json({ provider: 'openai', model: 'gpt-default', default_provider: 'openai', default_model: 'gpt-default', enabled: null, allowed_providers: ['openai'], reindex: null });
 		});
 		const api = createAISettingsApi(fetchMock as typeof fetch, 'https://api.test');
 
@@ -111,13 +118,29 @@ describe('AI settings API', () => {
 		await expect(api.saveAIFunction('chat', { provider: 'openai', model: '', enabled: null })).rejects.toThrow('422');
 	});
 
-	it('has German and English labels for every provider, function, and test result', () => {
+	it('preserves the server error code for a rejected embedding model', async () => {
+		const fetchMock = vi.fn(async () => Response.json(
+			{ detail: 'INVALID_EMBEDDING_DIMENSIONS' }, { status: 422 }
+		));
+		const api = createAISettingsApi(fetchMock as typeof fetch, 'https://api.test');
+
+		await expect(api.saveAIFunction('embedding', {
+			provider: 'openai', model: 'wrong-size-model', enabled: null
+		})).rejects.toMatchObject({ status: 422, code: 'INVALID_EMBEDDING_DIMENSIONS' });
+	});
+
+	it('has German and English labels for every provider, function, reindex state and test result', () => {
 		expect(allConnectionErrorsAreCovered).toBe(true);
 		const keys: MessageKey[] = [
 			'aiSettings.title', 'aiSettings.intro', 'aiSettings.keysTitle', 'aiSettings.functionsTitle',
 			'aiSettings.keySaved', 'aiSettings.keyPlaceholder', 'aiSettings.saveKey', 'aiSettings.replaceKey',
 			'aiSettings.deleteKey', 'aiSettings.deleteKeyConfirm', 'aiSettings.providerLabel', 'aiSettings.modelLabel',
 			'aiSettings.embeddingWarning', 'aiSettings.serverFallbackHint', 'aiSettings.userKeysDisabled',
+			'aiSettings.reindexProgress', 'aiSettings.retryReindex', 'aiSettings.saveError.INVALID_EMBEDDING_DIMENSIONS',
+			'aiSettings.saveError.KEY_NOT_CONFIGURED', 'aiSettings.saveError.USER_KEY_REQUIRED',
+			'aiSettings.reindexError.REINDEX_FAILED', 'aiSettings.reindexError.QUOTA_EXCEEDED',
+			'aiSettings.reindexError.KEY_NOT_CONFIGURED', 'aiSettings.reindexError.USER_KEY_REQUIRED',
+			'aiSettings.reindexError.INVALID_EMBEDDING_DIMENSIONS', 'aiSettings.saveError.QUOTA_EXCEEDED',
 			'aiSettings.configureKeyAbove', 'aiSettings.noUsableKey',
 			'aiSettings.saveFunction', 'aiSettings.resetFunction', 'aiSettings.testFunction', 'aiSettings.testSuccess',
 			...providers.map((provider): MessageKey => `aiSettings.provider.${provider}`),
