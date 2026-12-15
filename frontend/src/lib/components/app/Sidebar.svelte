@@ -4,9 +4,15 @@
 	import { getT } from '#lib/i18n/context.ts';
 	import * as Sidebar from '#lib/components/ui/sidebar/index.ts';
 	import Icon from './Icon.svelte';
+	import { platformIsMac, shortcutForPaletteAction, shortcutText } from '#lib/command/keyboard-shortcuts.ts';
 
 	let { modules, current = '', admin = false }: { modules: ModuleEntry[]; current?: string; admin?: boolean } = $props();
 	const t = getT();
+	const isMac = typeof navigator !== 'undefined' && platformIsMac(navigator.platform);
+	function shortcutTitle(actionId: string): string | undefined {
+		const shortcut = shortcutForPaletteAction(actionId);
+		return shortcut ? t('keyboard.shortcutHint', { keys: shortcutText(shortcut, isMac) }) : undefined;
+	}
 	const extra = $derived([
 		{ href: '/settings', label: t('nav.settings') },
 		{ href: '/settings/tokens', label: t('nav.tokens') },
@@ -29,6 +35,7 @@
 								href={module.route}
 								aria-current={current === module.route ? 'page' : undefined}
 								data-module={module.key}
+								title={shortcutTitle(`navigate.${module.key}`)}
 							>
 								<Icon name={module.icon} />
 								<span>{t(module.name_key as MessageKey)}</span>
@@ -44,7 +51,7 @@
 			<Sidebar.MenuItem>
 				<Sidebar.MenuButton isActive={current === link.href}>
 					{#snippet child({ props })}
-						<a {...props} href={link.href} aria-current={current === link.href ? 'page' : undefined}>
+						<a {...props} href={link.href} aria-current={current === link.href ? 'page' : undefined} title={link.href === '/settings' ? shortcutTitle('navigate.settings') : undefined}>
 							<span>{link.label}</span>
 						</a>
 					{/snippet}
