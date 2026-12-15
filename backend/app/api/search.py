@@ -13,8 +13,6 @@ from app.auth.manager import current_active_user
 from app.auth.rate_limit import enforce_user_rate_limit
 from app.db.models import User
 from app.services.global_search import global_search
-from app.storage.base import Storage
-from app.storage.deps import get_storage
 
 router = APIRouter(
     tags=["search"],
@@ -40,7 +38,6 @@ async def get_global_search(
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
     embedder: EmbeddingProvider | None = Depends(get_optional_embedding_provider),
-    storage: Storage = Depends(get_storage),
 ) -> GlobalSearchOut:
-    results = await global_search(session, user, q, embedder, storage)
+    results = await global_search(session, user, q, embedder)
     return GlobalSearchOut(results=[GlobalSearchResult.model_validate(item) for item in results])

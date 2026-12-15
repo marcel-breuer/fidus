@@ -56,7 +56,7 @@ async def search_knowledge(
         LEFT JOIN memos m ON m.document_id = d.id AND m.user_id = :user_id
         WHERE c.user_id = :user_id AND d.user_id = :user_id AND d.status = 'ready'
           AND (
-            (d.source IN ('upload', 'agent') AND n.id IS NOT NULL AND n.deleted_at IS NULL
+            (d.source = 'upload' AND n.id IS NOT NULL AND n.deleted_at IS NULL
              AND fv.version = (SELECT max(latest.version) FROM file_versions latest
                                WHERE latest.node_id = n.id AND latest.user_id = :user_id))
             OR (d.source = 'memo' AND m.id IS NOT NULL AND CAST(:include_memos AS boolean))

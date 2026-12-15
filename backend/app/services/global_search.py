@@ -1,15 +1,43 @@
 """Owner-scoped search for the authenticated user's command palette."""
 
+import logging
+
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.ai.providers import EmbeddingProvider
 from app.db.models import Conversation, Node, Task, User
-from app.services import files as file_service
+from app.services import usage
 from app.services.module_settings import enabled_module_keys
 from app.services.retrieval import search_knowledge
-from app.storage.base import Storage
+
+logger = logging.getLogger(__name__)
+
+
+class _EmbeddingUnavailable(Exception):
+    """An embedding provider failed without exposing its input in logs."""
+
+
+class _UsageCountingEmbedder:
+    def __init__(self, embedder: EmbeddingProvider, user_id: str) -> None:
+        self._embedder = embedder
+        self._user_id = user_id
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        try:
+            vectors = await self._embedder.embed(texts)
+            if len(vectors) != len(texts) or any(len(vector) != 1536 for vector in vectors):
+                raise ValueError("Invalid embedding response")
+        except Exception as exc:
+            raise _EmbeddingUnavailable from exc
+        await usage.record(self._user_id, **{usage.EMBEDDING_CHUNKS: len(texts)})
+        return vectors
+
+
+def _ilike_pattern(phrase: str) -> str:
+    escaped = phrase.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
 
 
 async def global_search(
@@ -17,7 +45,6 @@ async def global_search(
     user: User,
     query: str,
     embedder: EmbeddingProvider | None,
-    storage: Storage,
     *,
     limit: int = 8,
 ) -> list[dict[str, str]]:
@@ -26,7 +53,7 @@ async def global_search(
         return []
     enabled = await enabled_module_keys(session)
     results: list[dict[str, str]] = []
-    pattern = f"%{phrase}%"
+    pattern = _ilike_pattern(phrase)
 
     if "files" in enabled:
         parent = aliased(Node)
@@ -42,7 +69,7 @@ async def global_search(
                 Node.user_id == user.id,
                 Node.kind == "file",
                 Node.deleted_at.is_(None),
-                Node.name.ilike(pattern),
+                Node.name.ilike(pattern, escape="\\"),
             )
             .order_by(Node.updated_at.desc(), Node.id)
             .limit(limit)
@@ -66,18 +93,40 @@ async def global_search(
             })
 
         if embedder is not None:
-            citations = await search_knowledge(
-                session,
-                user,
-                phrase,
-                embedder,
-                top_k=limit,
-                include_memos=False,
-            )
+            try:
+                citations = await search_knowledge(
+                    session,
+                    user,
+                    phrase,
+                    _UsageCountingEmbedder(embedder, user.id),
+                    top_k=limit,
+                    include_memos=False,
+                )
+            except _EmbeddingUnavailable as exc:
+                logger.warning(
+                    "Command palette semantic search unavailable",
+                    extra={"user_id": user.id, "error_type": type(exc.__cause__).__name__},
+                )
+                citations = []
+
+            citation_node_ids = {citation.node_id for citation in citations if citation.node_id}
+            knowledge_node_ids: set[str] = set()
+            if citation_node_ids:
+                knowledge_node_ids = set(await session.scalars(
+                    select(Node.id)
+                    .join(parent, parent.id == Node.parent_id)
+                    .outerjoin(grandparent, grandparent.id == parent.parent_id)
+                    .where(
+                        Node.user_id == user.id,
+                        Node.id.in_(citation_node_ids),
+                        Node.deleted_at.is_(None),
+                        (parent.name == "Knowledge") | (grandparent.name == "Knowledge"),
+                    )
+                ))
             for citation in citations:
                 if citation.node_id and not citation.memo_id:
-                    result_type = "knowledge" if citation.source == "agent" else "file"
-                    if citation.source == "agent" or citation.file_name.lower().endswith((".txt", ".md", ".markdown")):
+                    result_type = "knowledge" if citation.node_id in knowledge_node_ids else "file"
+                    if citation.file_name.lower().endswith((".txt", ".md", ".markdown")):
                         href = f"/files?node={citation.node_id}"
                     else:
                         folder = f"?folder={citation.folder_id}" if citation.folder_id else ""
@@ -92,48 +141,6 @@ async def global_search(
                     "href": href,
                 })
 
-            knowledge_nodes = await session.execute(
-                select(Node.id, Node.name)
-                .join(parent, parent.id == Node.parent_id)
-                .outerjoin(grandparent, grandparent.id == parent.parent_id)
-                .where(
-                    Node.user_id == user.id,
-                    Node.kind == "file",
-                    Node.deleted_at.is_(None),
-                    Node.name.ilike("%.md"),
-                    (parent.name == "Knowledge") | (grandparent.name == "Knowledge"),
-                )
-                .order_by(Node.updated_at.desc(), Node.id)
-                .limit(50)
-            )
-            pages: list[tuple[str, str, str]] = []
-            for row in knowledge_nodes:
-                try:
-                    page = await file_service.read_text_file(session, storage, user, str(row.id))
-                except file_service.FilesError:
-                    continue
-                if page is not None and page[2].strip():
-                    pages.append((str(row.id), str(row.name), page[2][:20_000]))
-            if pages:
-                vectors = await embedder.embed([phrase, *(content for _, _, content in pages)])
-                query_vector = vectors[0]
-                for (node_id, name, content), vector in zip(pages, vectors[1:], strict=True):
-                    score = sum(left * right for left, right in zip(query_vector, vector, strict=True))
-                    if score < 0.05:
-                        continue
-                    snippet = next(
-                        (line.strip() for line in content.splitlines() if line.strip() and any(
-                            token.casefold() in line.casefold() for token in phrase.split()
-                        )),
-                        content[:240].strip(),
-                    )
-                    results.append({
-                        "id": node_id,
-                        "type": "knowledge",
-                        "title": name,
-                        "snippet": snippet[:240],
-                        "href": f"/files?node={node_id}",
-                    })
 
     if "chat" in enabled:
         rows = await session.execute(
@@ -170,7 +177,7 @@ async def global_search(
                 .where(
                     Conversation.user_id == user.id,
                     Conversation.deleted_at.is_(None),
-                    Conversation.title.ilike(pattern),
+                    Conversation.title.ilike(pattern, escape="\\"),
                     Conversation.id.not_in(seen_conversations) if seen_conversations else True,
                 )
                 .order_by(Conversation.updated_at.desc(), Conversation.id)
@@ -190,7 +197,7 @@ async def global_search(
             .where(
                 Task.user_id == user.id,
                 Task.deleted_at.is_(None),
-                Task.title.ilike(pattern),
+                Task.title.ilike(pattern, escape="\\"),
             )
             .order_by(Task.updated_at.desc(), Task.id)
             .limit(limit)
