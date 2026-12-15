@@ -1,8 +1,8 @@
 """Add task details and per-user in-app reminders."""
 
 import sqlalchemy as sa
-from alembic import op
 
+from alembic import op
 from app.config import get_settings
 
 revision = "0006"

@@ -37,6 +37,7 @@ Backups contain private data and not `.env`; store both safely. Details in the [
 ## Development
 ```sh
 docker compose exec backend pytest                                   # backend tests
+docker compose exec backend ruff check .                              # backend lint
 docker compose run --rm frontend-dev npm test                            # frontend tests
 docker compose run --rm frontend-dev sh -c "npm run check && npm run build"
 ```
