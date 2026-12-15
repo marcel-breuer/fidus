@@ -19,6 +19,7 @@ REGISTRY: tuple[Module, ...] = (
     Module("files", "modules.files", "files", "/files", ("files:read", "files:write")),
     Module("tasks", "modules.tasks", "tasks", "/tasks", ("tasks:read", "tasks:write")),
     Module("audio", "modules.audio", "audio", "/audio", ("audio:read", "audio:write")),
+    Module("routines", "modules.routines", "routines", "/routines", ("chat:use",), ("chat", "files", "tasks")),
 )
 
 

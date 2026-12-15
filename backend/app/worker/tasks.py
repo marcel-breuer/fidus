@@ -1,4 +1,6 @@
 import json
+import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
@@ -7,8 +9,10 @@ from redis.asyncio import Redis
 from sqlalchemy import func, select, text
 
 from app.ai.deps import get_embedding_provider
-from app.ai.providers import EmbeddingProvider
+from app.ai.providers import ChatProvider, EmbeddingProvider, WebSearchProvider
+from app.auth.rate_limit import RateLimitStore
 from app.config import get_settings
+from app.db.base import new_id
 from app.db.models import Memo, Task, User
 from app.db.session import get_sessionmaker, system_session, user_session
 from app.services.audio import enqueue_memo
@@ -18,6 +22,8 @@ from app.services.sessions import purge_expired_sessions
 from app.storage.base import Storage
 from app.storage.deps import build_storage
 from app.worker.broker import broker
+
+logger = logging.getLogger(__name__)
 
 
 class RedisPublisher(Protocol):
@@ -200,6 +206,321 @@ async def process_due_reminders(redis: RedisPublisher, now: datetime) -> dict[st
             )
             published[user_id] = reminder_ids
     return published
+
+
+async def process_due_routines(
+    now: datetime,
+    *,
+    enqueue: Callable[[str, str, str], Awaitable[None]] | None = None,
+) -> int:
+    """Claim each due schedule once, persist its run, then enqueue after commit."""
+    from sqlalchemy.dialects.postgresql import insert
+
+    from app.db.models import Routine, RoutineRun
+    from app.services import routines
+    from app.services.module_settings import enabled_module_keys
+
+    async with system_session() as session:
+        if "routines" not in await enabled_module_keys(session):
+            return 0
+        user_ids = list(await session.scalars(select(User.id)))
+
+    enqueue_run = enqueue or routines.enqueue_routine_run
+    queued: list[tuple[str, str, str]] = []
+    for user_id in user_ids:
+        async with user_session(user_id) as session:
+            user = await session.get(User, user_id)
+            due_routines = list(await session.scalars(
+                select(Routine)
+                .where(
+                    Routine.user_id == user_id,
+                    Routine.enabled.is_(True),
+                    Routine.next_run_at.is_not(None),
+                    Routine.next_run_at <= now,
+                )
+                .order_by(Routine.next_run_at, Routine.id)
+                .with_for_update(skip_locked=True)
+            ))
+            for routine in due_routines:
+                due_at = routine.next_run_at
+                if due_at is None:
+                    continue
+                run_id = new_id()
+                inserted = await session.execute(
+                    insert(RoutineRun)
+                    .values(
+                        id=run_id,
+                        user_id=user_id,
+                        routine_id=routine.id,
+                        run_kind="scheduled",
+                        scheduled_for=due_at,
+                        status="queued" if user is not None and user.is_active else "skipped",
+                        skip_reason=None if user is not None and user.is_active else "USER_INACTIVE",
+                        started_at=None,
+                        finished_at=None if user is not None and user.is_active else now,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                    .on_conflict_do_nothing(
+                        index_elements=[RoutineRun.routine_id, RoutineRun.scheduled_for],
+                        index_where=text("run_kind = 'scheduled'"),
+                    )
+                    .returning(RoutineRun.id)
+                )
+                created_id = inserted.scalar_one_or_none()
+                if created_id is None:
+                    continue
+                routine.next_run_at = routines.next_run_at(routine, now)
+                routine.last_status = "queued" if user is not None and user.is_active else "skipped"
+                routine.last_run_at = None if user is not None and user.is_active else now
+                routine.updated_at = now
+                if user is not None and user.is_active:
+                    queued.append((user_id, routine.id, str(created_id)))
+
+    for user_id, routine_id, run_id in queued:
+        await enqueue_run(user_id, routine_id, run_id)
+
+    await recover_queued_routine_runs(now, enqueue=enqueue_run)
+    return len(queued)
+
+
+async def recover_queued_routine_runs(
+    now: datetime, *, enqueue: Callable[[str, str, str], Awaitable[None]] | None = None
+) -> int:
+    """Requeue old unclaimed rows after a scheduler or broker restart."""
+    from app.services import routines
+    from app.services.module_settings import enabled_module_keys
+
+    async with system_session() as session:
+        if "routines" not in await enabled_module_keys(session):
+            return 0
+        user_ids = list(await session.scalars(select(User.id)))
+    enqueue_run = enqueue or routines.enqueue_routine_run
+    cutoff = now - timedelta(minutes=1)
+    queued: list[tuple[str, str, str]] = []
+    for user_id in user_ids:
+        async with user_session(user_id) as session:
+            user = await session.get(User, user_id)
+            if user is None or not user.is_active:
+                continue
+            runs = await routines.queued_runs(session, user, before=cutoff)
+            for run in runs:
+                run.updated_at = now
+                queued.append((user_id, run.routine_id, run.id))
+    for user_id, routine_id, run_id in queued:
+        await enqueue_run(user_id, routine_id, run_id)
+    return len(queued)
+
+
+async def process_routine_run(
+    user_id: str,
+    routine_id: str,
+    run_id: str,
+    *,
+    now: datetime | None = None,
+    provider: ChatProvider | None = None,
+    embedder: EmbeddingProvider | None = None,
+    web_search: WebSearchProvider | None = None,
+    storage: Storage | None = None,
+    rate_limit_store: RateLimitStore | None = None,
+    redis: RedisPublisher | None = None,
+) -> None:
+    """Claim and execute one routine through the shared chat service."""
+    from fastapi import HTTPException
+    from sqlalchemy import update
+
+    from app.auth.rate_limit import enforce_user_rate_limit_for
+    from app.db.models import Routine, RoutineRun
+    from app.services import chat, routines, usage
+    from app.services.module_settings import enabled_module_keys
+
+    current_time = now or datetime.now(UTC)
+    reason: str | None = None
+    routine_snapshot = None
+    user = None
+    async with user_session(user_id) as session:
+        run = await session.scalar(
+            select(RoutineRun)
+            .where(
+                RoutineRun.id == run_id,
+                RoutineRun.user_id == user_id,
+                RoutineRun.routine_id == routine_id,
+            )
+            .with_for_update()
+        )
+        if run is None or run.status != "queued":
+            return
+        routine = await session.scalar(
+            select(Routine).where(Routine.id == routine_id, Routine.user_id == user_id)
+        )
+        user = await session.get(User, user_id)
+        enabled = await enabled_module_keys(session)
+        if "routines" not in enabled:
+            reason = "MODULE_DISABLED"
+        elif user is None or not user.is_active:
+            reason = "USER_INACTIVE"
+        elif routine is None:
+            reason = "ROUTINE_NOT_FOUND"
+        elif run.run_kind == "scheduled" and not routine.enabled:
+            reason = "ROUTINE_PAUSED"
+        elif "chat" not in enabled:
+            reason = "CHAT_MODULE_DISABLED"
+        if reason is None and routine is not None and user is not None:
+            run.status = "running"
+            run.started_at = current_time
+            run.updated_at = current_time
+            routine.last_status = "running"
+            routine.last_run_at = current_time
+            routine.updated_at = current_time
+            routine_snapshot = {
+                "id": routine.id,
+                "name": routine.name,
+                "prompt": routine.prompt,
+                "web_search": routine.web_search,
+            }
+        else:
+            run.status = "skipped"
+            run.skip_reason = reason
+            run.finished_at = current_time
+            run.updated_at = current_time
+            if routine is not None:
+                routine.last_status = "skipped"
+                routine.last_run_at = current_time
+                routine.updated_at = current_time
+
+    if reason is not None:
+        return
+    assert user is not None and routine_snapshot is not None
+
+    try:
+        async with user_session(user_id) as session:
+            await usage.enforce_quota(session, user_id, "tokens", current_time)
+        if rate_limit_store is not None:
+            await enforce_user_rate_limit_for(user, "chat", rate_limit_store)
+    except usage.QuotaExceeded:
+        await routines.finish_run(
+            user_id, routine_id, run_id, "skipped", now=current_time, skip_reason="QUOTA_EXCEEDED"
+        )
+        reason = "QUOTA_EXCEEDED"
+    except HTTPException as exc:
+        status = "skipped" if exc.status_code == 429 else "failed"
+        reason = "RATE_LIMITED" if exc.status_code == 429 else "CHAT_UNAVAILABLE"
+        await routines.finish_run(
+            user_id, routine_id, run_id, status, now=current_time, skip_reason=reason
+        )
+    if reason is not None:
+        if redis is not None:
+            try:
+                await redis.publish(f"routines:{user_id}", "updated")
+            except Exception:
+                logger.warning("Could not publish routine update", extra={"user_id": user_id})
+        return
+
+    try:
+        from app.services import conversations
+
+        async with user_session(user_id) as session:
+            conversation = await conversations.create_conversation(
+                session, user, title=f"{routine_snapshot['name']} · {current_time.astimezone(UTC).date().isoformat()}"
+            )
+            await session.execute(
+                update(RoutineRun)
+                .where(RoutineRun.id == run_id, RoutineRun.user_id == user_id, RoutineRun.status == "running")
+                .values(conversation_id=conversation.id, updated_at=current_time)
+            )
+            conversation_id = conversation.id
+    except Exception:
+        logger.warning("Could not create routine conversation", extra={"user_id": user_id})
+        await routines.finish_run(
+            user_id, routine_id, run_id, "failed", now=current_time, skip_reason="CONVERSATION_FAILED"
+        )
+        return
+
+    try:
+        from app.ai.deps import get_chat_provider, get_embedding_provider, get_web_search_provider
+
+        provider = provider or get_chat_provider()
+        embedder = embedder or get_embedding_provider()
+        if routine_snapshot["web_search"]:
+            web_search = web_search or get_web_search_provider()
+        else:
+            web_search = None
+        storage = storage or build_storage()
+    except HTTPException:
+        await routines.finish_run(
+            user_id,
+            routine_id,
+            run_id,
+            "failed",
+            now=current_time,
+            skip_reason="AI_NOT_CONFIGURED",
+            conversation_id=conversation_id,
+        )
+        return
+
+    completed = False
+    failed = False
+    quota_skipped = False
+    try:
+        async for event in chat.run_chat_turn(
+            user,
+            conversation_id,
+            routine_snapshot["prompt"],
+            provider,
+            now=current_time,
+            embedder=embedder,
+            web_search=web_search,
+            storage=storage,
+        ):
+            if isinstance(event, chat.Done):
+                completed = True
+            elif isinstance(event, chat.Error):
+                failed = True
+    except usage.QuotaExceeded:
+        await routines.finish_run(
+            user_id,
+            routine_id,
+            run_id,
+            "skipped",
+            now=current_time,
+            skip_reason="QUOTA_EXCEEDED",
+            conversation_id=conversation_id,
+        )
+        failed = True
+        quota_skipped = True
+    except Exception:
+        logger.warning("Routine chat turn failed", extra={"user_id": user_id, "routine_id": routine_id})
+        failed = True
+
+    if not quota_skipped:
+        await routines.finish_run(
+            user_id,
+            routine_id,
+            run_id,
+            "completed" if completed and not failed else "failed",
+            now=current_time,
+            skip_reason=None if completed and not failed else "PROVIDER_ERROR",
+            conversation_id=conversation_id,
+        )
+    if redis is not None:
+        try:
+            await redis.publish(f"routines:{user_id}", "updated")
+        except Exception:
+            logger.warning("Could not publish routine update", extra={"user_id": user_id})
+
+
+@broker.task(task_name="routines.schedule_due", schedule=[{"cron": "* * * * *"}])
+async def schedule_due_routines() -> int:
+    return await process_due_routines(datetime.now(UTC))
+
+
+@broker.task(task_name="routines.run")
+async def run_routine_job(user_id: str, routine_id: str, run_id: str) -> None:
+    redis = Redis.from_url(get_settings().redis_url, decode_responses=True)
+    try:
+        await process_routine_run(user_id, routine_id, run_id, rate_limit_store=redis, redis=redis)
+    finally:
+        await redis.aclose()
 
 
 @broker.task(task_name="reminders.mark_due", schedule=[{"cron": "* * * * *"}])

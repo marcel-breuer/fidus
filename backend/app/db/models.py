@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 
 from fastapi_users.db import SQLAlchemyBaseUserTable
 from pgvector.sqlalchemy import Vector
@@ -67,6 +67,80 @@ class Reminder(TimestampMixin, Base):
     )
     due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     state: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
+
+
+class Routine(TimestampMixin, Base):
+    """A user's scheduled assistant prompt and its next local-time occurrence."""
+
+    __tablename__ = "routines"
+    __table_args__ = (
+        CheckConstraint("schedule_type IN ('daily', 'weekly', 'weekdays', 'cron')", name="schedule_type"),
+        CheckConstraint("weekday IS NULL OR weekday BETWEEN 0 AND 6", name="weekday"),
+        CheckConstraint(
+            "last_status IS NULL OR last_status IN ('queued', 'running', 'completed', 'skipped', 'failed')",
+            name="last_status",
+        ),
+        Index("ix_routines_due", "enabled", "next_run_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(26), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    schedule_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    schedule_time: Mapped[time | None] = mapped_column()
+    weekday: Mapped[int | None] = mapped_column(Integer)
+    cron_expression: Mapped[str | None] = mapped_column(String(100))
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
+    web_search: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[str | None] = mapped_column(String(20))
+
+
+class RoutineRun(Base):
+    """One queued, completed or skipped execution of an owner-scoped routine."""
+
+    __tablename__ = "routine_runs"
+    __table_args__ = (
+        CheckConstraint("run_kind IN ('scheduled', 'manual')", name="run_kind"),
+        CheckConstraint("status IN ('queued', 'running', 'completed', 'skipped', 'failed')", name="status"),
+        Index("ix_routine_runs_user_created", "user_id", "created_at", "id"),
+        Index(
+            "uq_routine_runs_scheduled_for",
+            "routine_id",
+            "scheduled_for",
+            unique=True,
+            postgresql_where=text("run_kind = 'scheduled'"),
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(26), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    routine_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("routines.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    conversation_id: Mapped[str | None] = mapped_column(
+        String(26), ForeignKey("conversations.id", ondelete="SET NULL"), index=True
+    )
+    run_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued", server_default="queued")
+    skip_reason: Mapped[str | None] = mapped_column(String(40))
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
 
 
 class Conversation(TimestampMixin, Base):
