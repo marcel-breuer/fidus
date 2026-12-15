@@ -1,5 +1,60 @@
 # Changelog
 
+## [1.6.0](https://github.com/marcel-breuer/fidus/compare/v1.5.0...v1.6.0) (2026-12-15)
+
+
+### Features
+
+* add command palette and global search ([2a35a6b](https://github.com/marcel-breuer/fidus/commit/2a35a6be09a263ab2849203b62eb0777fa67c004))
+* **admin:** add AI key policy switches ([67a8a34](https://github.com/marcel-breuer/fidus/commit/67a8a34263a21703410e1079a4dddfc01344e798))
+* **admin:** switches for user API keys and server key fallback ([5ab4d7a](https://github.com/marcel-breuer/fidus/commit/5ab4d7a5524f63d6e900d229717b029c71efb4ec))
+* **ai:** change the embedding model with validation and reindex ([f07f0cc](https://github.com/marcel-breuer/fidus/commit/f07f0ccd57ae34ee2d797591667142b6d98c1a4a))
+* **ai:** resolve provider and model per user and function ([3edf6b7](https://github.com/marcel-breuer/fidus/commit/3edf6b7dd17da42a7f3772acdb6ac27c85e34a28))
+* **ai:** resolve provider settings per function ([e04ed59](https://github.com/marcel-breuer/fidus/commit/e04ed59a34a14a7786518061e42615d71ecdc64a))
+* **ai:** validate embedding changes and reindex ([7a483b9](https://github.com/marcel-breuer/fidus/commit/7a483b9f11968d380fee08811dfb549a28476b03))
+* **audio:** add long chat dictation ([ef466f7](https://github.com/marcel-breuer/fidus/commit/ef466f7d3d5ea0c7fa4c05ae56b3721e35024f01))
+* **audio:** transcribe long chat dictations in the worker ([6d0f5d2](https://github.com/marcel-breuer/fidus/commit/6d0f5d2ce287ed1ae3fba7804be633507122ec6d))
+* **chat:** add editable master prompt ([6e8723d](https://github.com/marcel-breuer/fidus/commit/6e8723df334d0f7896f3e3c8bcf223e7d7a67093))
+* **chat:** add editable master prompt ([47250ae](https://github.com/marcel-breuer/fidus/commit/47250ae4f6dd6eb8b9e139cbf8ad194e4d572022))
+* **chat:** add knowledge topic index to prompt ([51151aa](https://github.com/marcel-breuer/fidus/commit/51151aa6916b443b623240dccf6e24213eb64e3f))
+* **chat:** add rolling conversation summaries ([87520e6](https://github.com/marcel-breuer/fidus/commit/87520e662ef681589e00a43ad386a31ddbdb0f4f))
+* **chat:** retrieve relevant knowledge automatically ([c966741](https://github.com/marcel-breuer/fidus/commit/c9667411864b1241d068b708af1720b24fe093de))
+* **chat:** retrieve relevant knowledge automatically for each message ([50cc95e](https://github.com/marcel-breuer/fidus/commit/50cc95ee9322715dcc3ed32a405d0b296540595e))
+* **chat:** rolling conversation summary and model-based history budget ([9a9896f](https://github.com/marcel-breuer/fidus/commit/9a9896f3332c2c98b3a642ed8e2ac193ffb81893))
+* **chat:** show the knowledge topic index in the system prompt ([2dc035f](https://github.com/marcel-breuer/fidus/commit/2dc035f2f2071c56cd41fb27b796b90a5c4f82e7))
+* **files:** add markdown editing and version restore ([699d64d](https://github.com/marcel-breuer/fidus/commit/699d64d32a3e68d70aedf2a03b7e2397094320b3))
+* **files:** add Markdown editing and version restore ([b2bf93a](https://github.com/marcel-breuer/fidus/commit/b2bf93afacf8b4a7a6884608f703c66ddf54fd3d))
+* **files:** extract Excel, CSV, PowerPoint and e-mail files ([5abb4ce](https://github.com/marcel-breuer/fidus/commit/5abb4ce2c7b226b637259fffc2b9b4856d49f6b8))
+* **files:** extract office and email documents ([a40d1e4](https://github.com/marcel-breuer/fidus/commit/a40d1e47070af3a5d10ad52d3bb3f09278416c56))
+* **files:** index images through model-generated descriptions ([33748ef](https://github.com/marcel-breuer/fidus/commit/33748efc9df591ebbf49a04109e5fbb898da5727))
+* **files:** index uploaded images ([d5d2b7f](https://github.com/marcel-breuer/fidus/commit/d5d2b7f76b3bb5102a72d4bba594472fe3f5b7fb))
+* **keyboard:** add keyboard-first navigation ([2ff9fc5](https://github.com/marcel-breuer/fidus/commit/2ff9fc55a16f29463ed79e4c854efe9a203b5598))
+* **knowledge:** add private Markdown knowledge base ([08b7321](https://github.com/marcel-breuer/fidus/commit/08b732121c6aa8ac5bbd349b1eb2886dc6314f2d))
+* **knowledge:** file chat attachments into topic folders ([5dcbe61](https://github.com/marcel-breuer/fidus/commit/5dcbe61a842d28c9c4e2ed076583a2d89dda5dd1))
+* **knowledge:** file chat attachments into topics ([45d9192](https://github.com/marcel-breuer/fidus/commit/45d9192c07ccf022d85818ae0b90e213811853cf))
+* **knowledge:** self-maintained Markdown knowledge base and About me page ([466d021](https://github.com/marcel-breuer/fidus/commit/466d021184ad1bc8724d2b9529909eb7ccd22215))
+* **routines:** add scheduled assistant routines ([c03c8a4](https://github.com/marcel-breuer/fidus/commit/c03c8a4b515c5dea2d9a7208631677d2f1f31437))
+* **routines:** scheduled assistant routines with in-app results ([da6c619](https://github.com/marcel-breuer/fidus/commit/da6c619a98f15852d912eb3eecafcf2943b5a5c7))
+* **search:** add command palette with global search ([bac033d](https://github.com/marcel-breuer/fidus/commit/bac033dfc1b02216d0484f7647bc63c0d73ddd26))
+* **security:** add secrets encryption service ([655d8d7](https://github.com/marcel-breuer/fidus/commit/655d8d7b9d168e60bb09491b1f0d9d42b034e694))
+* **security:** add secrets encryption service and document the provider boundary change ([d6207a0](https://github.com/marcel-breuer/fidus/commit/d6207a062631e0afe91cf90e81966bcf42f18538))
+* **settings:** add AI provider settings UI ([1e4499c](https://github.com/marcel-breuer/fidus/commit/1e4499ce2f81da2fe8d7643a28caf4b10d03a0ed))
+* **settings:** profile UI for provider keys and per-function models ([d7c46df](https://github.com/marcel-breuer/fidus/commit/d7c46dfece25d010bcb463f01e58803be537e462))
+* **settings:** store per-user AI provider settings ([45ba1ed](https://github.com/marcel-breuer/fidus/commit/45ba1ed616af8eb3704ab7fabb6bee9966063a60))
+* **settings:** store per-user provider keys and per-function model choice ([70685ac](https://github.com/marcel-breuer/fidus/commit/70685acbc1341299a7bb3772c8cc5666e815c648))
+* **ui:** global keyboard shortcuts and keyboard-first navigation ([edccc74](https://github.com/marcel-breuer/fidus/commit/edccc747ae380e3336376b96fccc4286fc898000))
+
+
+### Bug Fixes
+
+* address command palette search review ([a0cb02f](https://github.com/marcel-breuer/fidus/commit/a0cb02f345e4ea989074325dbac1cc38dbf2488d))
+* **ai:** make vision resolution optional for chat ([264dc24](https://github.com/marcel-breuer/fidus/commit/264dc24cceab9047b29acf50191d3e86bb18ae66))
+* **ai:** resolve current provider on retrieval retry ([a59ef42](https://github.com/marcel-breuer/fidus/commit/a59ef428b60dea6ac16a540bc7119c5dbc038a68))
+* **chat:** align summary and history windows ([4fddcfb](https://github.com/marcel-breuer/fidus/commit/4fddcfb41d6031682803627ecf8bb785e2347aac))
+* **keyboard:** keep palette shortcut available in inputs ([163bfa6](https://github.com/marcel-breuer/fidus/commit/163bfa607b524264a82ea137e95c4ca7415edf6f))
+* **security:** handle encryption key on upgrade ([f756d5f](https://github.com/marcel-breuer/fidus/commit/f756d5fd82e7694c11fc6cef4235d56721b0a4ca))
+* **settings:** honor admin AI key policy ([db3e858](https://github.com/marcel-breuer/fidus/commit/db3e85879ffb13fd045cc31832ff8894198cd062))
+
 ## [1.5.0](https://github.com/marcel-breuer/fidus/compare/v1.4.0...v1.5.0) (2026-12-08)
 
 
