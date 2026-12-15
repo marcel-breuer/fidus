@@ -119,22 +119,34 @@ type ChatStreamEvent = (
 )
 
 
-def build_history(
-    messages: list[Message], character_budget: int = HISTORY_CHARACTER_BUDGET,
-) -> list[ChatMessage]:
-    """Newest messages that fit the character budget; empty assistant stubs carry no information."""
+def select_history_window(
+    messages: list[Message], character_budget: int, summary_length: int = 0,
+) -> tuple[list[Message], list[Message]]:
+    """Return retained and dropped messages with summary space reserved from one shared budget."""
+    effective_budget = max(0, character_budget - summary_length)
     selected: list[Message] = []
     used = 0
     for message in reversed(messages):
         if not message.content:
             continue
-        if used + len(message.content) > character_budget:
+        if used + len(message.content) > effective_budget:
             if not selected:
                 selected.append(message)
             break
         selected.append(message)
         used += len(message.content)
     selected.reverse()
+    selected_ids = {message.id for message in selected}
+    dropped = [message for message in messages if message.content and message.id not in selected_ids]
+    return selected, dropped
+
+
+def build_history(
+    messages: list[Message], character_budget: int = HISTORY_CHARACTER_BUDGET,
+    *, summary_length: int = 0,
+) -> list[ChatMessage]:
+    """Newest messages that fit the character budget; empty assistant stubs carry no information."""
+    selected, _dropped = select_history_window(messages, character_budget, summary_length)
     return [ChatMessage(role=item.role, content=item.content) for item in selected]
 
 
@@ -176,27 +188,17 @@ async def update_conversation_summary(user_id: str, conversation_id: str) -> Non
                     -1,
                 )
                 messages = messages[boundary + 1:]
-            retained_ids: set[str] = set()
-            retained_chars = 0
-            for message in reversed(messages):
-                if not message.content:
-                    continue
-                if retained_chars + len(message.content) > budget:
-                    if not retained_ids:
-                        retained_ids.add(message.id)
-                    break
-                retained_ids.add(message.id)
-                retained_chars += len(message.content)
-            dropped: list[Message] = []
+            _retained, dropped = select_history_window(
+                messages, budget, summary_length=len(summary_row.summary if summary_row else "")
+            )
+            dropped_for_summary: list[Message] = []
             used = 0
-            for message in messages:
-                if message.id in retained_ids or not message.content:
-                    continue
+            for message in dropped:
                 if used + len(message.content) > SUMMARY_SOURCE_CHARACTER_LIMIT:
                     break
-                dropped.append(message)
+                dropped_for_summary.append(message)
                 used += len(message.content)
-            if not dropped:
+            if not dropped_for_summary:
                 return
             provider = await resolve_provider(session, user, AIFunction.SUMMARY)
             await usage.enforce_quota(
@@ -204,7 +206,7 @@ async def update_conversation_summary(user_id: str, conversation_id: str) -> Non
                 quota_required=getattr(provider, "uses_server_key", True),
             )
             prior_summary = summary_row.summary if summary_row is not None else ""
-            last_message_id = dropped[-1].id
+            last_message_id = dropped_for_summary[-1].id
 
         request = ChatRequest(
             system=(
@@ -217,7 +219,9 @@ async def update_conversation_summary(user_id: str, conversation_id: str) -> Non
                 role="user",
                 content=json.dumps({
                     "previous_summary": prior_summary,
-                    "messages": [{"role": item.role, "content": item.content} for item in dropped],
+                    "messages": [
+                        {"role": item.role, "content": item.content} for item in dropped_for_summary
+                    ],
                 }, ensure_ascii=False),
             )],
             tools=[],
@@ -405,7 +409,10 @@ async def run_chat_turn(
         )
         if summary_boundary >= 0:
             history_rows = rows[summary_boundary + 1:]
-    history = build_history(history_rows, max(0, history_budget - len(summary_row.summary if summary_row else "")))
+    history = build_history(
+        history_rows, history_budget,
+        summary_length=len(summary_row.summary if summary_row else ""),
+    )
     if decision_notice:
         history.append(ChatMessage(role="system", content=f"<action_outcome>{decision_notice}</action_outcome>"))
     if action_knowledge_notice is not None:

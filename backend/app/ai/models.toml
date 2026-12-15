@@ -7,6 +7,7 @@ embedding_dimensions = 1536
 transcription = "gpt-transcribe"
 speech = "gpt-realtime-2.1-mini"
 web_search = true
+history_character_cap = 100000
 
 # Context window sizes follow the providers' published model specifications.
 # Unknown or user-selected model IDs use the conservative 8,192-token fallback.

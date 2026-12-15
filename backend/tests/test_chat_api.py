@@ -33,8 +33,25 @@ def test_about_me_prompt_delimiter_escapes_markup_and_enforces_bound() -> None:
 
 def test_history_budget_uses_model_window_and_unknown_model_fallback() -> None:
     assert get_context_window("gpt-6-luna") == 1_050_000
-    assert get_history_character_budget("gpt-6-luna") == 787_500
+    assert get_history_character_budget("gpt-6-luna") == 100_000
     assert get_context_window("unlisted-model") == DEFAULT_CONTEXT_WINDOW_TOKENS
+    assert get_history_character_budget("unlisted-model") == DEFAULT_CONTEXT_WINDOW_TOKENS * 2
+
+
+def test_history_window_reserves_summary_and_partitions_prompt_coverage() -> None:
+    messages = [
+        Message(id="older", role="user", content="older decision"),
+        Message(id="middle", role="assistant", content="middle123456"),
+        Message(id="newest", role="user", content="last"),
+    ]
+    retained, dropped = chat.select_history_window(messages, 100, summary_length=80)
+    prompt = chat.build_history(messages, 100, summary_length=80)
+    prompt_content = {item.content for item in prompt}
+    summary_content = {item.content for item in dropped}
+
+    assert [item.id for item in retained] == ["middle", "newest"]
+    assert [item.id for item in dropped] == ["older"]
+    assert all(item.content in prompt_content or item.content in summary_content for item in messages)
 
 
 async def _login(client: httpx.AsyncClient, email: str) -> None:
@@ -183,6 +200,56 @@ async def test_summary_covers_dropped_messages_and_is_owner_scoped(
             select(ConversationSummary).where(ConversationSummary.conversation_id == conversation_id)
         )
         assert visible is None
+
+
+async def test_summary_and_prompt_share_the_same_reserved_history_window(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = (await register(client, "summary-window@example.com")).json()
+    async with user_session(owner["id"]) as session:
+        user = await session.get(User, owner["id"])
+        assert user
+        conversation = await create_conversation(session, user)
+        covered = await add_message(session, user, conversation.id, "user", "COVERED durable fact")
+        older = await add_message(session, user, conversation.id, "assistant", "older decision")
+        middle = await add_message(session, user, conversation.id, "assistant", "middle123456")
+        newest = await add_message(session, user, conversation.id, "user", "last")
+        assert covered and older and middle and newest
+        for index, message in enumerate((covered, older, middle, newest)):
+            message.created_at = datetime(2025, 1, index + 1, tzinfo=UTC)
+        prior_summary = "COVERED durable fact" + "x" * (80 - len("COVERED durable fact"))
+        session.add(ConversationSummary(
+            conversation_id=conversation.id, user_id=user.id,
+            summary=prior_summary, last_message_id=covered.id,
+        ))
+        conversation_id = conversation.id
+
+    summary_provider = FakeChatProvider([
+        TextDelta("COVERED durable fact; older decision"), Completed(Usage(5, 4)),
+    ])
+    monkeypatch.setattr(chat, "get_history_character_budget", lambda _model: 100)
+    monkeypatch.setattr(chat, "resolve_provider", lambda *_args: _async_return(summary_provider))
+    monkeypatch.setattr(chat, "close_provider", lambda _provider: _async_return(None))
+    await chat.update_conversation_summary(owner["id"], conversation_id)
+    assert "older decision" in summary_provider.requests[0].messages[0].content
+    assert "middle123456" not in summary_provider.requests[0].messages[0].content
+
+    async with user_session(owner["id"]) as session:
+        summary_row = await session.get(ConversationSummary, conversation_id)
+        user = await session.get(User, owner["id"])
+    assert summary_row and summary_row.last_message_id == older.id
+    assert user
+    provider = FakeChatProvider([TextDelta("ready"), Completed(Usage(1, 1))])
+    provider.model = "test-small"
+    events = [event async for event in chat.run_chat_turn(user, conversation_id, "q", provider)]
+    assert isinstance(events[-1], chat.Done)
+    request = provider.requests[0]
+    prompt_messages = "\n".join(message.content for message in request.messages)
+    assert request.system and "COVERED durable fact" in request.system and "older decision" in request.system
+    for content in (covered.content, older.content):
+        assert content in request.system
+    for content in (middle.content, newest.content, "q"):
+        assert content in prompt_messages
 
 
 async def test_summary_failure_keeps_chat_usable_and_prompt_has_summary_and_newest(

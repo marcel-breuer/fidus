@@ -17,6 +17,7 @@ class ModelConfig:
     context_windows: dict[str, int]
     openrouter: "OpenRouterModelDefaults"
     retrieval: "RetrievalConfig"
+    history_character_cap: int = 100_000
 
 
 @dataclass(frozen=True)
@@ -39,7 +40,8 @@ class OpenRouterModelDefaults:
 
 
 DEFAULT_CONTEXT_WINDOW_TOKENS = 8_192
-HISTORY_CONTEXT_FRACTION = 0.75
+# Budget at two characters per token (below the typical English ratio) to stay conservative.
+HISTORY_CHARS_PER_TOKEN = 2
 
 
 def get_context_window(model: str | None) -> int:
@@ -49,8 +51,9 @@ def get_context_window(model: str | None) -> int:
 
 
 def get_history_character_budget(model: str | None) -> int:
-    """Reserve one quarter of the model window for prompts, tools and output."""
-    return int(get_context_window(model) * HISTORY_CONTEXT_FRACTION)
+    """Estimate history characters conservatively, bounded by the configured cap."""
+    config = get_model_config()
+    return min(get_context_window(model) * HISTORY_CHARS_PER_TOKEN, config.history_character_cap)
 
 
 @lru_cache(maxsize=1)
