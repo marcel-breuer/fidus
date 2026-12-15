@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     storage_path: str = "/data/files"
 
     secret_key: str = Field(default="change-me", min_length=8)
-    secret_encryption_key: SecretStr = Field(default=SecretStr("change-me"))
+    secret_encryption_key: SecretStr = Field(default=SecretStr("change-me"), validate_default=True)
     app_url: str = "http://localhost:8080"
     cookie_secure: bool = False
     registration_mode: RegistrationMode = "open"
