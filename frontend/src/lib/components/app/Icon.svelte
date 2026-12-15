@@ -5,13 +5,15 @@
 	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
 	import MicIcon from '@lucide/svelte/icons/mic';
 	import MinusIcon from '@lucide/svelte/icons/minus';
+	import CalendarClockIcon from '@lucide/svelte/icons/calendar-clock';
 
 	// Module icon names come from the API; unknown names fall back to a neutral mark.
 	const icons: Record<string, Component> = {
 		chat: MessageSquareIcon,
 		files: FolderIcon,
 		tasks: ListChecksIcon,
-		audio: MicIcon
+		audio: MicIcon,
+		routines: CalendarClockIcon
 	};
 	let { name }: { name: string } = $props();
 	const Glyph = $derived(icons[name] ?? MinusIcon);

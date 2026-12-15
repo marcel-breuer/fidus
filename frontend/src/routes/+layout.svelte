@@ -11,6 +11,7 @@
 	import * as SidebarUi from '#lib/components/ui/sidebar/index.ts';
 	import Sidebar from '#lib/components/app/Sidebar.svelte';
 	import ReminderBanner from '#lib/components/app/ReminderBanner.svelte';
+	import RoutineRunBanner from '#lib/components/app/RoutineRunBanner.svelte';
 
 	let { data, children } = $props();
 	provideT(() => data.locale);
@@ -69,6 +70,9 @@
 			<main class="min-w-0 p-6 md:py-9 md:pr-9 md:pl-6">
 				{#if data.modules.some((module) => module.key === 'tasks')}
 					<ReminderBanner enabled={true} />
+				{/if}
+				{#if data.modules.some((module) => module.key === 'routines')}
+					<RoutineRunBanner enabled={true} />
 				{/if}
 				{@render children()}
 			</main>

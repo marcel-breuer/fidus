@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
 import httpx
@@ -309,6 +309,49 @@ async def test_task_tools_match_the_rest_operations(client: httpx.AsyncClient) -
     assert rest["items"] == [{**item, "deleted_at": None} for item in all_tasks]
     async with user_session(user_id) as session:
         assert len((await session.scalars(select(Task))).all()) == 1
+
+
+async def test_routine_tools_share_service_and_enforce_owner_scope(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import routines
+
+    owner_id, owner_token = await _signup(client, "mcp-routines-owner@example.com", ["chat:use"])
+    async with user_session(owner_id) as session:
+        owner = await session.get(User, owner_id)
+        assert owner is not None
+        routine = await routines.create_routine(
+            session,
+            owner,
+            name="Morning",
+            prompt="Review my day",
+            schedule_type="daily",
+            schedule_time=time(8),
+            weekday=None,
+            cron_expression=None,
+            timezone="UTC",
+            web_search=False,
+        )
+        routine_id = routine.id
+
+    enqueued: list[tuple[str, str, str]] = []
+
+    async def record_enqueue(user_id: str, owned_routine_id: str, run_id: str) -> None:
+        enqueued.append((user_id, owned_routine_id, run_id))
+
+    monkeypatch.setattr("app.services.routines.enqueue_routine_run", record_enqueue)
+    listed = (await call(client, owner_token, "list_routines"))["result"]["structuredContent"]
+    assert [item["id"] for item in listed["items"]] == [routine_id]
+    queued = (await call(client, owner_token, "run_routine", {"routine_id": routine_id}))["result"]
+    assert queued["isError"] is False
+    run = queued["structuredContent"]
+    assert run["status"] == "queued"
+    assert enqueued == [(owner_id, routine_id, run["id"])]
+
+    _, other_token = await _signup(client, "mcp-routines-other@example.com", ["chat:use"])
+    assert (await call(client, other_token, "list_routines"))["result"]["structuredContent"]["items"] == []
+    denied = (await call(client, other_token, "run_routine", {"routine_id": routine_id}))["result"]
+    assert denied["isError"] is True and denied["content"][0]["text"] == "ROUTINE_NOT_FOUND"
 
 
 async def test_tool_text_content_mirrors_structured_content(client: httpx.AsyncClient) -> None:

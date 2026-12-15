@@ -11,6 +11,7 @@ from app.api.audio import router as audio_router
 from app.api.conversations import router as conversations_router
 from app.api.deps import get_user_scoped_session
 from app.api.files import router as files_router
+from app.api.routines import router as routines_router
 from app.api.tasks import router as tasks_router
 from app.api.tokens import router as tokens_router
 from app.api.usage import router as usage_router
@@ -39,6 +40,7 @@ router = APIRouter(prefix="/api/v1")
 router.include_router(admin_router)
 router.include_router(conversations_router)
 router.include_router(agent_router)
+router.include_router(routines_router)
 
 
 class HealthOut(BaseModel):

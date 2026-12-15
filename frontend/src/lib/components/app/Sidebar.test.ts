@@ -7,7 +7,8 @@ import Harness from './SidebarHarness.test.svelte';
 const modules: ModuleEntry[] = [
 	{ key: 'chat', name_key: 'modules.chat', icon: 'chat', route: '/chat', scopes: ['chat:use'] },
 	{ key: 'files', name_key: 'modules.files', icon: 'files', route: '/files', scopes: [] },
-	{ key: 'tasks', name_key: 'modules.tasks', icon: 'tasks', route: '/tasks', scopes: [] }
+	{ key: 'tasks', name_key: 'modules.tasks', icon: 'tasks', route: '/tasks', scopes: [] },
+	{ key: 'routines', name_key: 'modules.routines', icon: 'routines', route: '/routines', scopes: ['chat:use'] }
 ];
 
 const html = (locale: Locale, list: ModuleEntry[], current = '') =>
@@ -20,13 +21,16 @@ describe('Sidebar', () => {
 		expect(labels.map((m) => [m[1], m[2]])).toEqual([
 			['chat', 'Chat'],
 			['files', 'Files'],
-			['tasks', 'Tasks']
+			['tasks', 'Tasks'],
+			['routines', 'Routines']
 		]);
 		expect(out).toContain('href="/chat"');
+		expect(out).toContain('href="/routines"');
 	});
 
 	it('translates module names into German', () => {
 		expect(html('de', modules)).toContain('Aufgaben');
+		expect(html('de', modules)).toContain('Routinen');
 	});
 
 	it('marks the current module', () => {
