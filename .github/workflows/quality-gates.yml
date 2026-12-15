@@ -37,6 +37,7 @@ jobs:
       APP_DB_USER: fidus_app
       APP_DB_PASSWORD: ci-app-password
       SECRET_KEY: ci-secret-key-not-used-in-production
+      SECRET_ENCRYPTION_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
     steps:
       - name: Check out source
         uses: actions/checkout@v7

@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 import pytest_asyncio
+from cryptography.fernet import Fernet
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -31,6 +32,7 @@ os.environ["MIGRATION_DATABASE_URL"] = OWNER_URL
 os.environ["APP_DB_USER"] = _test_role
 os.environ["APP_DB_PASSWORD"] = _app_url.password or "change-me"
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-pytest-only")
+os.environ.setdefault("SECRET_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
 os.environ["REGISTRATION_MODE"] = "open"
 os.environ["APP_URL"] = "http://localhost:8080"
 
