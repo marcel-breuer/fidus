@@ -8,6 +8,7 @@
 	import type { Locale, MessageKey } from '#lib/i18n/index.ts';
 	import { getT } from '#lib/i18n/context.ts';
 	import { availablePaletteActions, type PaletteActionId } from '#lib/command/actions.ts';
+	import { platformIsMac, shortcutForPaletteAction, shortcutText } from '#lib/command/keyboard-shortcuts.ts';
 
 	type SearchResult = { id: string; type: 'file' | 'knowledge' | 'conversation' | 'task'; title: string; snippet: string; href: string };
 	type RoutineItem = { id: string; name: string; enabled: boolean };
@@ -15,16 +16,19 @@
 		modules,
 		isAdmin,
 		locale,
+		currentPath,
 		setLocale,
 		open = $bindable(false)
 	}: {
 		modules: ModuleEntry[];
 		isAdmin: boolean;
 		locale: Locale;
+		currentPath: string;
 		setLocale: (locale: Locale) => Promise<void>;
 		open?: boolean;
 	} = $props();
 	const t = getT();
+	const isMac = typeof navigator !== 'undefined' && platformIsMac(navigator.platform);
 	let query = $state('');
 	let results = $state<SearchResult[]>([]);
 	let routines = $state<RoutineItem[]>([]);
@@ -155,6 +159,7 @@
 			{#each actions as action (action.id)}
 				<Command.Item value={t(action.label)} onSelect={() => runAction(action.id)}>
 					<span>{t(action.label)}</span>
+					{#if shortcutForPaletteAction(action.id, currentPath)}<Command.Shortcut>{shortcutText(shortcutForPaletteAction(action.id, currentPath)!, isMac)}</Command.Shortcut>{/if}
 				</Command.Item>
 			{/each}
 			{#each routines as routine (routine.id)}

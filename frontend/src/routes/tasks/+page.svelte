@@ -11,6 +11,8 @@
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Tabs, TabsList, TabsTrigger } from '#lib/components/ui/tabs/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
+	import ConfirmDialog from '#lib/components/app/ConfirmDialog.svelte';
+	import { handleKeyboardListKeydown } from '#lib/command/keyboard-shortcuts.ts';
 
 	const t = getT();
 	let items = $state<Task[]>([]);
@@ -28,6 +30,7 @@
 	let createFocusHandled = false;
 	let titleInput = $state<HTMLInputElement | null>(null);
 	let taskTargetHandled = '';
+	let pendingDelete = $state<Task | null>(null);
 
 	async function refresh() {
 		loading = true;
@@ -110,13 +113,20 @@
 		try { await deleteTask(task.id); await refresh(); }
 		catch { error = t('tasks.error'); }
 	}
+
+	function handleTaskListKeydown(event: KeyboardEvent) {
+		handleKeyboardListKeydown(event, (row) => {
+			const task = items.find((item) => item.id === row.dataset.keyboardId);
+			if (task) pendingDelete = task;
+		});
+	}
 </script>
 
 <svelte:head><title>{t('tasks.title')} · {t('app.name')}</title></svelte:head>
 <Card class="gap-4 p-[clamp(1rem,3vw,1.5rem)]">
 	<h1 class="m-0 text-[1.4rem] font-bold">{t('tasks.title')}</h1>
 	<form class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3" onsubmit={addTask}>
-		<div class="grid gap-1.5"><Label for="task-title" class="font-semibold">{t('tasks.taskTitle')}</Label><Input id="task-title" bind:ref={titleInput} bind:value={title} maxlength={500} required /></div>
+		<div class="grid gap-1.5"><Label for="task-title" class="font-semibold">{t('tasks.taskTitle')}</Label><Input id="task-title" title={t('keyboard.shortcutHint', { keys: 'N' })} bind:ref={titleInput} bind:value={title} maxlength={500} required /></div>
 		<div class="grid gap-1.5"><Label for="task-due" class="font-semibold">{t('tasks.dueAt')}</Label><Input id="task-due" type="datetime-local" bind:value={dueAt} /></div>
 		<div class="grid gap-1.5"><Label for="task-remind" class="font-semibold">{t('tasks.remindAt')}</Label><Input id="task-remind" type="datetime-local" bind:value={remindAt} /></div>
 		<div class="grid gap-1.5"><Label for="task-notes" class="font-semibold">{t('tasks.notes')}</Label><Textarea id="task-notes" bind:value={notes} rows={3} class="resize-y" /></div>
@@ -133,7 +143,7 @@
 	{#if loading}<p role="status" class="m-0">{t('common.loading')}</p>
 	{:else if items.length === 0}<p class="m-0 text-muted-foreground">{t('tasks.empty')}</p>
 	{:else}
-		<ul class="m-0 grid list-none gap-3 p-0">
+		<ul data-keyboard-list class="m-0 grid list-none gap-3 p-0">
 			{#each items as task (task.id)}
 				<li id={`task-${task.id}`} class="glass-inset grid gap-2.5 rounded-xl p-4">
 					<div class="flex min-h-11 items-center gap-2.5 font-semibold">
@@ -147,10 +157,20 @@
 					{:else}
 						{#if task.notes}<p class="m-0 [overflow-wrap:anywhere]">{task.notes}</p>{/if}
 						{#if task.due_at}<p class="m-0 text-muted-foreground [overflow-wrap:anywhere]">{t('tasks.dueLabel', { date: formatTaskDate(task.due_at, page.data.locale) })}</p>{/if}
-						<div class="flex flex-wrap gap-2"><Button type="button" variant="outline" onclick={() => beginEdit(task)}>{t('tasks.edit')}</Button><Button type="button" variant="outline" onclick={() => remove(task)}>{t('tasks.delete')}</Button></div>
+						<div class="flex flex-wrap gap-2"><Button data-keyboard-item data-keyboard-id={task.id} data-keyboard-open onkeydown={handleTaskListKeydown} type="button" variant="outline" onclick={() => beginEdit(task)}>{t('tasks.edit')}</Button><Button type="button" variant="outline" onclick={() => pendingDelete = task}>{t('tasks.delete')}</Button></div>
 					{/if}
 				</li>
 			{/each}
 		</ul>
 	{/if}
 </Card>
+
+<ConfirmDialog
+	open={pendingDelete !== null}
+	title={t('tasks.deleteTitle')}
+	description={t('tasks.confirmDelete', { title: pendingDelete?.title ?? '' })}
+	confirmLabel={t('tasks.delete')}
+	cancelLabel={t('common.cancel')}
+	onconfirm={() => { if (pendingDelete) { void remove(pendingDelete); pendingDelete = null; } }}
+	oncancel={() => pendingDelete = null}
+/>

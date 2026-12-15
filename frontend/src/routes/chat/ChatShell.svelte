@@ -31,6 +31,7 @@
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
+	import { handleKeyboardListKeydown, isShortcutBlockedTarget } from '#lib/command/keyboard-shortcuts.ts';
 
 	let { conversationId = null }: { conversationId?: string | null } = $props();
 	const t = getT();
@@ -381,6 +382,19 @@
 
 	function stop() { controller?.abort(); }
 
+	function handleChatShortcut(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || !streaming || isShortcutBlockedTarget(event.target)) return;
+		event.preventDefault();
+		stop();
+	}
+
+	function handleConversationListKeydown(event: KeyboardEvent) {
+		handleKeyboardListKeydown(event, (row) => {
+			const conversation = conversations.find((item) => item.id === row.dataset.keyboardId);
+			if (conversation) pendingDelete = conversation;
+		});
+	}
+
 	async function startDictation() {
 		if (!navigator.mediaDevices?.getUserMedia || !('MediaRecorder' in window)) {
 			dictationError = true;
@@ -530,6 +544,8 @@
 	let pendingDelete = $state<Conversation | null>(null);
 </script>
 
+<svelte:window onkeydown={handleChatShortcut} />
+
 <svelte:head><title>{t('chat.title')} · {t('app.name')}</title></svelte:head>
 {#snippet failure(message: string)}
 	<Alert variant="destructive"><AlertDescription class="text-foreground">{message}</AlertDescription></Alert>
@@ -538,7 +554,7 @@
 	<aside class="glass-chrome min-h-0 min-w-0 overflow-auto p-4 max-[720px]:max-h-56" aria-label={t('chat.conversations')}>
 		<div class="mb-3 grid gap-3">
 			<h1 class="m-0 text-[1.05rem] font-bold">{t('chat.conversations')}</h1>
-			<Button variant="outline" onclick={startNew} disabled={streaming}>{t('chat.new')}</Button>
+			<Button data-shortcut="chat-new" title={t('keyboard.shortcutHint', { keys: 'N' })} variant="outline" onclick={startNew} disabled={streaming}>{t('chat.new')}</Button>
 			<a class="text-[0.85rem]" href="/chat/audit">{t('chat.audit.link')}</a>
 		</div>
 		{#if loading}
@@ -546,7 +562,7 @@
 		{:else if conversations.length === 0}
 			<p class="m-0 text-[0.78rem] text-muted-foreground">{t('chat.emptyList')}</p>
 		{:else}
-			<ul class="m-0 grid list-none gap-2 p-0">
+			<ul data-keyboard-list class="m-0 grid list-none gap-2 p-0">
 				{#each conversations as item (item.id)}
 					<li class="min-w-0 rounded-xl p-1.5 {item.id === activeId ? 'bg-(--glass-inset-fill)' : ''}">
 						{#if renamingId === item.id}
@@ -557,7 +573,7 @@
 								<Button type="button" variant="outline" onclick={() => renamingId = null}>{t('chat.cancelRename')}</Button>
 							</form>
 						{:else}
-							<Button variant="ghost" class="h-auto min-h-11 w-full min-w-0 justify-start rounded-md p-1.5 text-left font-normal whitespace-normal" aria-current={item.id === activeId ? 'page' : undefined} onclick={() => openConversation(item.id)}>
+							<Button data-keyboard-item data-keyboard-id={item.id} data-keyboard-open onkeydown={handleConversationListKeydown} variant="ghost" class="h-auto min-h-11 w-full min-w-0 justify-start rounded-md p-1.5 text-left font-normal whitespace-normal" aria-current={item.id === activeId ? 'page' : undefined} onclick={() => openConversation(item.id)}>
 								<span class="grid min-w-0 gap-0.5">
 									<span class="truncate">{item.title}</span>
 									<time class="text-[0.78rem] text-muted-foreground" datetime={item.updated_at}>{relativeTime(item.updated_at)}</time>
@@ -675,7 +691,7 @@
 			{#if toolFailed && !streaming}<p class="mx-1 mt-0 mb-1 text-[0.78rem] text-muted-foreground" role="status">{t('chat.toolError', { tool: toolLabel(toolFailed) })}</p>{/if}
 			{#if activeTool}<p class="mx-1 mt-0 mb-1 text-[0.78rem] text-muted-foreground" role="status">{t('chat.toolRunning', { tool: toolLabel(activeTool) })}</p>{/if}
 			<Label class="sr-only" for="chat-composer">{t('chat.composer')}</Label>
-			<Textarea id="chat-composer" bind:ref={composer} bind:value={draft} class="field-sizing-fixed min-h-0 resize-y" rows={3} maxlength={MAX_CHAT_MESSAGE_LENGTH} placeholder={t('chat.placeholder')} disabled={streaming} onkeydown={composerKeydown} oninput={composerInput} />
+			<Textarea id="chat-composer" title={t('keyboard.shortcutHint', { keys: '/' })} bind:ref={composer} bind:value={draft} class="field-sizing-fixed min-h-0 resize-y" rows={3} maxlength={MAX_CHAT_MESSAGE_LENGTH} placeholder={t('chat.placeholder')} disabled={streaming} onkeydown={composerKeydown} oninput={composerInput} />
 			{#if transcriptShortened}<p class="m-0 text-muted-foreground" role="status">{t('chat.transcriptShortened')}</p>{/if}
 			{#if dictationError}{@render failure(t(dictationQuotaExceeded ? 'common.quotaExceeded' : dictationTooLarge ? 'chat.dictationTooLarge' : 'chat.dictationError'))}{/if}
 			{#if recording}<p class="m-0 text-muted-foreground" role="status" aria-live="off">{t('chat.recordingTime', { time: `${Math.floor(recordingSeconds / 60).toString().padStart(2, '0')}:${(recordingSeconds % 60).toString().padStart(2, '0')}` })}</p>{/if}
@@ -707,7 +723,7 @@
 				{/if}
 				{#if failed && lastSubmitted}<Button type="button" variant="outline" disabled={streaming} onclick={() => void send(lastSubmitted)}>{t('chat.retry')}</Button>{/if}
 				{#if streaming}
-					<Button type="button" variant="outline" onclick={stop}>{t('chat.stop')}</Button>
+					<Button type="button" title={t('keyboard.shortcutHint', { keys: 'Escape' })} variant="outline" onclick={stop}>{t('chat.stop')}</Button>
 				{:else}
 					<Button type="submit" disabled={!draft.trim() && attachmentFiles.length === 0}>{t('chat.send')}</Button>
 				{/if}
