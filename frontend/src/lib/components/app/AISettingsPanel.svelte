@@ -12,6 +12,7 @@
 		type ConnectionTest,
 		type FunctionSettings
 	} from '#lib/api/ai-settings.ts';
+	import { getAIKeyHint } from '#lib/api/ai-settings-policy.ts';
 	import { getT } from '#lib/i18n/context.ts';
 	import { Alert, AlertDescription } from '#lib/components/ui/alert/index.ts';
 	import { Button } from '#lib/components/ui/button/index.ts';
@@ -36,11 +37,14 @@
 		speech: ['openai'],
 		web_search: ['openai']
 	};
+	// Backend ALLOWED_PROVIDERS is the source of truth; #129 may change it, so sync this map after that merge.
 	const functionRows = $state<FunctionRow[]>([]);
 	const keyRows = $state<KeyRow[]>(providerNames.map((provider) => ({ provider, hasKey: false, value: '', busy: false, error: false })));
 	const rowStates = $state<Record<string, RowState>>({});
 	let loading = $state(true);
 	let loadError = $state(false);
+	let allowUserAIKeys = $state(true);
+	let allowServerKeyFallback = $state(true);
 	let pendingDelete = $state<AIProvider | null>(null);
 
 	onMount(() => { void load(); });
@@ -50,6 +54,8 @@
 		loadError = false;
 		try {
 			const settings = await getAISettings();
+			allowUserAIKeys = settings.allow_user_ai_keys;
+			allowServerKeyFallback = settings.allow_server_key_fallback;
 			const loadedFunctions = functionNames.map((key) => ({ key, ...settings.functions[key] }));
 			functionRows.splice(0, functionRows.length, ...loadedFunctions);
 			for (const row of loadedFunctions) originalRows[row.key] = row;
@@ -178,6 +184,7 @@
 	{#if loading}<p class="m-0" role="status">{t('common.loading')}</p>{/if}
 	{#if loadError}<Alert variant="destructive"><AlertDescription class="text-foreground">{t('aiSettings.loadError')}</AlertDescription></Alert>{/if}
 	{#if !loading && !loadError}
+		{#if allowUserAIKeys}
 		<section class="grid gap-3" aria-labelledby="ai-provider-keys-title">
 			<h3 id="ai-provider-keys-title" class="m-0 font-semibold">{t('aiSettings.keysTitle')}</h3>
 			{#each keyRows as row (row.provider)}
@@ -197,12 +204,17 @@
 				</div>
 			{/each}
 		</section>
+		{:else}
+		<p class="m-0 text-sm text-muted-foreground" role="status">{t('aiSettings.userKeysDisabled')}</p>
+		{/if}
 
 		<section class="grid gap-3" aria-labelledby="ai-functions-title">
 			<h3 id="ai-functions-title" class="m-0 font-semibold">{t('aiSettings.functionsTitle')}</h3>
 			{#each functionRows as row (row.key)}
 				{@const state = rowStates[row.key] ?? { busy: false, error: false, test: null }}
 				{@const providers = allowedProviders[row.key]}
+				{@const hasProviderKey = keyRows.find((key) => key.provider === row.provider)?.hasKey ?? false}
+				{@const keyHint = getAIKeyHint(allowUserAIKeys, allowServerKeyFallback, hasProviderKey)}
 				<div class="glass-control grid gap-3 rounded-lg p-3 sm:p-4" aria-labelledby={`ai-function-${row.key}`}>
 					<div class="grid gap-1">
 						<h4 id={`ai-function-${row.key}`} class="m-0 font-semibold">{t(`aiSettings.function.${row.key}`)}</h4>
@@ -215,8 +227,9 @@
 								<Select.Trigger id={`ai-provider-${row.key}`} class="w-full">{t(`aiSettings.provider.${row.provider}`)}</Select.Trigger>
 								<Select.Content>{#each providers as provider (provider)}<Select.Item value={provider} label={t(`aiSettings.provider.${provider}`)}>{t(`aiSettings.provider.${provider}`)}</Select.Item>{/each}</Select.Content>
 							</Select.Root>
-							{#if !keyRows.find((key) => key.provider === row.provider)?.hasKey}<p class="m-0 text-sm text-muted-foreground">{t('aiSettings.noKeyForProvider', { provider: t(`aiSettings.provider.${row.provider}`) })}</p>{/if}
-							{#if row.provider === 'openai' && !keyRows.find((key) => key.provider === row.provider)?.hasKey}<p class="m-0 text-sm text-muted-foreground">{t('aiSettings.serverFallbackHint')}</p>{/if}
+							{#if keyHint === 'serverFallback'}<p class="m-0 text-sm text-muted-foreground">{t('aiSettings.serverFallbackHint')}</p>
+							{:else if keyHint === 'configureKey'}<p class="m-0 text-sm text-muted-foreground">{t('aiSettings.configureKeyAbove', { provider: t(`aiSettings.provider.${row.provider}`) })}</p>
+							{:else if keyHint === 'unavailable'}<p class="m-0 text-sm text-muted-foreground">{t('aiSettings.noUsableKey', { provider: t(`aiSettings.provider.${row.provider}`) })}</p>{/if}
 						</div>
 						<div class="grid content-start gap-1.5">
 							<Label for={`ai-model-${row.key}`}>{t('aiSettings.modelLabel')}</Label>
