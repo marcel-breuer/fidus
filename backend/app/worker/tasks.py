@@ -60,7 +60,32 @@ async def process_index_document(
             await mark_document_failed(user_id, document_id, "AI_NOT_CONFIGURED")
             return
         raise
-    await index_document(user_id, document_id, storage or build_storage(), embedder)
+    chat_provider = None
+    async with user_session(user_id) as session:
+        from app.db.models import Document, FileVersion
+
+        document = await session.scalar(
+            select(Document).where(Document.id == document_id, Document.user_id == user_id)
+        )
+        if document is not None and document.version_id is not None:
+            version = await session.scalar(
+                select(FileVersion).where(
+                    FileVersion.id == document.version_id, FileVersion.user_id == user_id
+                )
+            )
+            if version is not None and version.mime_type.lower().split(";")[0] in {
+                "image/png", "image/jpeg", "image/webp"
+            }:
+                from app.ai.deps import get_chat_provider
+
+                try:
+                    chat_provider = get_chat_provider()
+                except HTTPException as exc:
+                    if exc.status_code == 503:
+                        await mark_document_failed(user_id, document_id, "AI_NOT_CONFIGURED")
+                        return
+                    raise
+    await index_document(user_id, document_id, storage or build_storage(), embedder, chat_provider)
 
 
 @broker.task(task_name="audio.transcribe_memo")

@@ -123,10 +123,11 @@
 	function statusLabel(status: DocumentStatus): string {
 		if (status.status === 'pending') return t('files.indexPending');
 		if (status.status === 'ready') return t('files.indexReady', { count: status.chunk_count });
-		const reasonKey: Record<string, 'files.indexAiNotConfigured' | 'files.indexEncryptedPdf' | 'files.indexEmptyText' | 'files.indexTooManyPages' | 'files.indexCorrupt' | 'files.indexFailed'> = {
+		const reasonKey: Record<string, 'files.indexAiNotConfigured' | 'files.indexEncryptedPdf' | 'files.indexEmptyText' | 'files.indexTooManyPages' | 'files.indexCorrupt' | 'files.indexImageTooLarge' | 'files.indexQuotaExceeded' | 'files.indexFailed'> = {
 			AI_NOT_CONFIGURED: 'files.indexAiNotConfigured', ENCRYPTED_PDF: 'files.indexEncryptedPdf',
 			EMPTY_TEXT: 'files.indexEmptyText', TOO_MANY_PAGES: 'files.indexTooManyPages',
-			CORRUPT_FILE: 'files.indexCorrupt'
+			CORRUPT_FILE: 'files.indexCorrupt', IMAGE_TOO_LARGE: 'files.indexImageTooLarge',
+			QUOTA_EXCEEDED: 'files.indexQuotaExceeded'
 		};
 		return t('files.indexFailedWithReason', { reason: t(reasonKey[status.error_code ?? ''] ?? 'files.indexFailed') });
 	}

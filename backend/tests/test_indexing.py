@@ -6,7 +6,8 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.ai.fakes import FakeEmbeddingProvider
+from app.ai.fakes import FakeChatProvider, FakeEmbeddingProvider
+from app.ai.providers import Completed, TextDelta, Usage
 from app.db.models import Chunk, Document, FileVersion
 from app.db.session import user_session
 from app.worker.tasks import process_index_document
@@ -120,6 +121,47 @@ async def test_worker_marks_document_ai_not_configured(
 	status = await client.get(f"/api/v1/files/nodes/{node_id}/document")
 	assert status.json()["status"] == "failed"
 	assert status.json()["error_code"] == "AI_NOT_CONFIGURED"
+
+
+async def test_image_indexing_uses_one_chat_call_and_stores_searchable_text(
+	client: httpx.AsyncClient, memory_storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+	from app.db.models import Document
+	from app.db.session import user_session
+	from app.services.indexing import _image_dimensions
+
+	async def ignore_queue(user_id: str, document_id: str) -> None:
+		return None
+
+	monkeypatch.setattr("app.services.indexing.enqueue_index_document", ignore_queue)
+	provider = FakeChatProvider([TextDelta("A screenshot contains violetinvoice 7392."), Completed(Usage(12, 8))])
+	monkeypatch.setattr("app.ai.deps.get_chat_provider", lambda: provider)
+	user_id = await _login(client, "image-indexing@example.com")
+	image = (
+		b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR"
+		+ (800).to_bytes(4, "big") + (600).to_bytes(4, "big") + b"\x08\x02\x00\x00\x00"
+	)
+	upload = await client.post("/api/v1/files/upload", files={"file": ("receipt.png", image, "image/png")})
+	assert upload.status_code == 201
+	async with user_session(user_id) as session:
+		document_id = await session.scalar(select(Document.id).where(Document.node_id == upload.json()["id"]))
+	assert document_id is not None
+	await process_index_document(user_id, document_id, memory_storage, FakeEmbeddingProvider())
+	await process_index_document(user_id, document_id, memory_storage, FakeEmbeddingProvider())
+	async with user_session(user_id) as session:
+		document = await session.get(Document, document_id)
+	assert document is not None and document.status == "ready"
+	assert "violetinvoice 7392" in (document.content or "")
+	assert len(provider.requests) == 1
+	assert provider.requests[0].messages[0].image_data_urls is not None
+	assert _image_dimensions("image/png", image) == (800, 600)
+	webp = bytearray(30)
+	webp[:4], webp[8:16] = b"RIFF", b"WEBPVP8X"
+	webp[24:27], webp[27:30] = (799).to_bytes(3, "little"), (599).to_bytes(3, "little")
+	assert _image_dimensions("image/webp", bytes(webp)) == (800, 600)
+	search = await client.get("/api/v1/knowledge/search", params={"q": "violetinvoice"})
+	assert search.status_code == 200
+	assert any(item["file_name"] == "receipt.png" for item in search.json()["results"])
 
 
 async def test_search_does_not_return_another_users_chunks(
