@@ -203,7 +203,7 @@ Operations: health endpoints (`/health`, `/api/v1/health`), structured JSON logs
 
 ## 15. Security summary
 - Data separation by `user_id` in every repository call and by PostgreSQL row-level security, tested with cross-user negative tests.
-- Secrets only in environment variables; tokens stored hashed; the OpenAI key never reaches the browser.
+- Instance secrets are supplied through environment variables. Provider credentials are encrypted with the separate `SECRET_ENCRYPTION_KEY` service before storage; the environment key must be retained to decrypt them. The service authenticates ciphertext and rejects invalid or foreign-key tokens without exposing plaintext. Key rotation tooling is not implemented. Runtime per-user provider settings are tracked separately; the current runtime still uses the instance OpenAI key. Tokens are stored hashed and the OpenAI key never reaches the browser.
 - Upload validation checks attachment type signatures, size and filename; uploaded content is never executed. Extracted attachment text is passed to the model only as delimited untrusted content.
 - Prompt-injection posture: retrieved and fetched content is untrusted; write tools need approval by default; tools are typed and registered, no raw SQL or shell.
 - Audit log for agent writes, token creation and administrative actions.

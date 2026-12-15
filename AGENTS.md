@@ -14,7 +14,7 @@ Do not invent requirements. On conflicting instructions, report the conflict and
 
 ## Product boundaries — do not violate
 1. **Multi-user from the start.** Every user-owned table has a `user_id`, a row-level-security policy, and every query is scoped to the authenticated user. No data access across users.
-2. **One provider key.** Model access uses a single `OPENAI_API_KEY` from the environment. Models are fixed in the config file, not selectable at runtime.
+2. **Provider keys are private and encrypted.** Instance defaults come from the config file. Users may override the provider and model per supported function and store one encrypted key per provider. The encryption key is a separate `SECRET_ENCRYPTION_KEY` environment secret; provider keys are write-only in the UI and changes are audited.
 3. **Private data stays private.** No sensitive values in logs, tests, docs or prompts by default. Uploaded files, transcripts and memory belong to their owner only.
 4. **Agent actions are permission-bound.** Only typed, registered server-side tools; no model-provided raw SQL or arbitrary command execution. Writes by the agent (files, tasks) are attributed to the user and auditable.
 5. **Modules are independent.** A module must not depend unconditionally on another module. Backend registry, API and sidebar enforce the same module policy.

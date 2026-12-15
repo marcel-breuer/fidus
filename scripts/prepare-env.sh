@@ -22,6 +22,7 @@ if [ ! -f "$example_file" ]; then
 fi
 
 secret_key=$(openssl rand -hex 32)
+secret_encryption_key=$(openssl rand -base64 32)
 db_password=$(openssl rand -hex 32)
 app_db_password=$(openssl rand -hex 32)
 temporary_file=$(mktemp "$repo_root/.env.XXXXXX")
@@ -30,6 +31,7 @@ trap 'rm -f "$temporary_file"' EXIT HUP INT TERM
 umask 077
 sed \
     -e "s|^SECRET_KEY=.*|SECRET_KEY=$secret_key|" \
+    -e "s|^SECRET_ENCRYPTION_KEY=.*|SECRET_ENCRYPTION_KEY=$secret_encryption_key|" \
     -e "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$db_password|" \
     -e "s|^APP_DB_PASSWORD=.*|APP_DB_PASSWORD=$app_db_password|" \
     "$example_file" > "$temporary_file"
