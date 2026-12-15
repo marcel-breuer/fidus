@@ -13,7 +13,7 @@ Fidus is an open-source (MIT), self-hostable personal assistant: a chat interfac
 | Gateway | Nginx, single published port |
 | Frontend serving | SvelteKit Node server in its own container |
 | Auth | fastapi-users, multi-user from the start, `user_id` on every user-owned table |
-| Models | Current runtime uses OpenAI and the instance `OPENAI_API_KEY`, with models fixed in config. The provider boundary allows instance defaults plus per-user provider/model overrides per supported function and one encrypted key per provider; runtime settings are tracked in #128–#131. User-secret encryption uses a separate `SECRET_ENCRYPTION_KEY`. Key rotation tooling is not implemented. |
+| Models | Current AI execution still uses OpenAI, the instance `OPENAI_API_KEY` and fixed models from config. Issue #128 implements owner-scoped, encrypted provider-key storage, per-function provider/model settings, web-search enablement and connection tests at `/api/v1/ai-settings`; runtime resolution (#129), profile UI (#130) and the admin fallback switch (#131) remain pending. A user's key is write-only and only key presence is returned. Summary and vision default to the chat model until dedicated defaults are configured. User-secret encryption uses the separate `SECRET_ENCRYPTION_KEY`; key rotation tooling is not implemented. |
 | i18n | UI in German and English from the start; code, docs and repo in English |
 | License | MIT |
 | Deployment | Docker Compose only (gateway, frontend, backend, worker, scheduler, db, redis); local via `./start.sh` or on an own server or web hosting behind TLS |

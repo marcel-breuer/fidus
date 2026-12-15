@@ -7,6 +7,8 @@ from pathlib import Path
 @dataclass(frozen=True)
 class ModelConfig:
     chat: str
+    vision: str
+    summary: str
     embedding: str
     embedding_dimensions: int
     transcription: str

@@ -1,4 +1,7 @@
 chat = "gpt-6-luna"
+# Until a dedicated model is configured, these functions use the chat default.
+vision = "gpt-6-luna"
+summary = "gpt-6-luna"
 embedding = "text-embedding-3-small"
 embedding_dimensions = 1536
 transcription = "gpt-transcribe"

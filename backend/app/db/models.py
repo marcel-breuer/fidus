@@ -1,4 +1,5 @@
 from datetime import date, datetime, time
+from enum import StrEnum
 
 from fastapi_users.db import SQLAlchemyBaseUserTable
 from pgvector.sqlalchemy import Vector
@@ -18,6 +19,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -232,6 +234,64 @@ class AgentSetting(TimestampMixin, Base):
     write_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="ask", server_default="ask")
     knowledge_auto_write: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     master_prompt: Mapped[str | None] = mapped_column(Text)
+
+
+class AIProvider(StrEnum):
+    OPENAI = "openai"
+    OPENROUTER = "openrouter"
+
+
+class AIFunction(StrEnum):
+    CHAT = "chat"
+    VISION = "vision"
+    SUMMARY = "summary"
+    EMBEDDING = "embedding"
+    TRANSCRIPTION = "transcription"
+    SPEECH = "speech"
+    WEB_SEARCH = "web_search"
+
+
+class UserAIKey(TimestampMixin, Base):
+    """One encrypted, write-only provider credential for a user."""
+
+    __tablename__ = "user_ai_keys"
+
+    user_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    provider: Mapped[AIProvider] = mapped_column(
+        SAEnum(AIProvider, name="ai_provider", values_callable=lambda enum: [item.value for item in enum]),
+        primary_key=True,
+    )
+    api_key_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class UserAIFunction(TimestampMixin, Base):
+    """Per-user provider and optional model override for one AI function."""
+
+    __tablename__ = "user_ai_functions"
+    __table_args__ = (
+        CheckConstraint(
+            "(function = 'web_search' AND web_search_enabled IS NOT NULL) OR "
+            "(function <> 'web_search' AND web_search_enabled IS NULL)",
+            name="web_search_enabled_only",
+        ),
+        Index("ix_user_ai_functions_user_id", "user_id"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        String(26), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    function: Mapped[AIFunction] = mapped_column(
+        SAEnum(AIFunction, name="ai_function", values_callable=lambda enum: [item.value for item in enum]),
+        primary_key=True,
+    )
+    provider: Mapped[AIProvider] = mapped_column(
+        SAEnum(AIProvider, name="ai_provider", values_callable=lambda enum: [item.value for item in enum]),
+        nullable=False,
+    )
+    model: Mapped[str | None] = mapped_column(String(128))
+    web_search_enabled: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class AgentAction(TimestampMixin, Base):
