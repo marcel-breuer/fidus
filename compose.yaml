@@ -147,10 +147,13 @@ services:
     build: *backend-build
     command: ["python", "-m", "app.db.migrate"]
     environment: *backend-env
+    volumes:
+      - files_data:/data/files
     networks: [internal]
     restart: "no"
     depends_on:
       db: {condition: service_healthy}
+      redis: {condition: service_healthy}
 
   db:
     <<: *hardened

@@ -140,20 +140,6 @@ class MessageAttachment(Base):
     message: Mapped[Message | None] = relationship(back_populates="attachments")
 
 
-class Memory(TimestampMixin, Base):
-    """Durable fact about the user, visible to and editable by the owner."""
-
-    __tablename__ = "memories"
-    __table_args__ = (CheckConstraint("source IN ('user', 'agent')", name="source"),)
-
-    id: Mapped[str] = mapped_column(String(26), primary_key=True, default=new_id)
-    user_id: Mapped[str] = mapped_column(
-        String(26), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
-    )
-    content: Mapped[str] = mapped_column(String(1000), nullable=False)
-    source: Mapped[str] = mapped_column(String(20), nullable=False, default="user", server_default="user")
-
-
 class AgentSetting(TimestampMixin, Base):
     """Per-user agent policy and editable chat persona."""
 
@@ -170,6 +156,7 @@ class AgentSetting(TimestampMixin, Base):
         String(26), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     write_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="ask", server_default="ask")
+    knowledge_auto_write: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     master_prompt: Mapped[str | None] = mapped_column(Text)
 
 

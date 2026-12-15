@@ -9,15 +9,14 @@ const confirmKeys: MessageKey[] = [
 	'chat.confirmDelete',
 	'audio.delete',
 	'audio.deleteConfirm',
-	'memory.delete',
-	'memory.confirmDelete',
 	'tokens.revoke',
 	'tokens.revokeConfirm',
 	'oauth.grants.revokeConfirm',
 	'admin.users.deactivate',
 	'admin.users.confirmDeactivate',
 	'files.delete',
-	'files.deleteConfirm'
+	'files.deleteConfirm',
+	'settings.masterPromptConfirmReset'
 ];
 
 const sources = import.meta.glob<string>(['/src/**/*.svelte', '/src/**/*.ts', '!/src/**/*.test.ts'], {

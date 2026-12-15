@@ -17,6 +17,8 @@ from app.services.indexing import create_pending_document
 from app.storage.base import Storage, StorageTooLarge
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_KNOWLEDGE_PAGE_CHARACTERS = 20_000
+MAX_ABOUT_ME_CHARACTERS = 5_000
 ALLOWED_EXTENSIONS = {
     ".txt", ".md", ".markdown", ".pdf", ".docx", ".xlsx", ".csv", ".pptx", ".eml", ".msg",
     ".png", ".jpg", ".jpeg", ".webp",
@@ -56,6 +58,52 @@ async def _parent(session: AsyncSession, user: User, parent_id: str | None) -> N
     if parent is None:
         raise FilesError("PARENT_NOT_FOUND")
     return parent
+
+
+async def _knowledge_page_limit(
+    session: AsyncSession, user: User, parent_id: str | None, name: str
+) -> int | None:
+    if parent_id is None:
+        return None
+    parent = await session.scalar(
+        select(Node).where(
+            Node.id == parent_id, Node.user_id == user.id, Node.kind == "folder", Node.deleted_at.is_(None)
+        )
+    )
+    if parent is None:
+        return None
+    if parent.name == "Knowledge" and parent.parent_id is None:
+        return MAX_ABOUT_ME_CHARACTERS if name == "About me.md" else MAX_KNOWLEDGE_PAGE_CHARACTERS
+    if parent.parent_id is None:
+        return None
+    root = await session.scalar(
+        select(Node).where(
+            Node.id == parent.parent_id,
+            Node.user_id == user.id,
+            Node.kind == "folder",
+            Node.name == "Knowledge",
+            Node.parent_id.is_(None),
+            Node.deleted_at.is_(None),
+        )
+    )
+    if root is not None and parent.name != "Sources" and name == f"{parent.name}.md":
+        return MAX_KNOWLEDGE_PAGE_CHARACTERS
+    return None
+
+
+async def is_inside_knowledge(session: AsyncSession, user: User, node_id: str) -> bool:
+    result = await session.scalar(
+        text(
+            "WITH RECURSIVE ancestors(id, parent_id, name) AS ("
+            "SELECT id, parent_id, name FROM nodes WHERE id = :node_id AND user_id = :user_id AND deleted_at IS NULL "
+            "UNION ALL SELECT parent.id, parent.parent_id, parent.name FROM nodes parent "
+            "JOIN ancestors child ON parent.id = child.parent_id AND parent.user_id = :user_id "
+            "WHERE parent.deleted_at IS NULL) "
+            "SELECT EXISTS (SELECT 1 FROM ancestors WHERE name = 'Knowledge' AND parent_id IS NULL)"
+        ),
+        {"node_id": node_id, "user_id": user.id},
+    )
+    return bool(result)
 
 
 async def list_children(session: AsyncSession, user: User, parent_id: str | None) -> list[Node]:
@@ -105,6 +153,7 @@ async def upload_file(
     if extension not in ALLOWED_EXTENSIONS:
         raise FilesError("UNSUPPORTED_TYPE")
     await _parent(session, user, parent_id)
+    page_limit = await _knowledge_page_limit(session, user, parent_id, name)
     node = await session.scalar(
         select(Node).where(
             Node.user_id == user.id,
@@ -126,9 +175,10 @@ async def upload_file(
         text_decoder = codecs.getincrementaldecoder("utf-8")("strict")
     prefix = bytearray()
     size_seen = 0
+    characters_seen = 0
 
     async def checked() -> AsyncIterator[bytes]:
-        nonlocal size_seen
+        nonlocal size_seen, characters_seen
         async for chunk in content:
             size_seen += len(chunk)
             if size_seen > MAX_UPLOAD_BYTES:
@@ -140,15 +190,21 @@ async def upload_file(
                 if b"\x00" in chunk:
                     raise FilesError("UNSUPPORTED_TYPE")
                 try:
-                    text_decoder.decode(chunk, final=False)
+                    decoded = text_decoder.decode(chunk, final=False)
                 except UnicodeDecodeError as exc:
                     raise FilesError("UNSUPPORTED_TYPE") from exc
+                characters_seen += len(decoded)
+                if page_limit is not None and characters_seen > page_limit:
+                    raise FilesError("PAGE_TOO_LARGE")
             yield chunk
         if text_decoder is not None:
             try:
-                text_decoder.decode(b"", final=True)
+                decoded = text_decoder.decode(b"", final=True)
             except UnicodeDecodeError as exc:
                 raise FilesError("UNSUPPORTED_TYPE") from exc
+            characters_seen += len(decoded)
+            if page_limit is not None and characters_seen > page_limit:
+                raise FilesError("PAGE_TOO_LARGE")
         if extension == ".pdf" and not prefix.startswith(b"%PDF-"):
             raise FilesError("UNSUPPORTED_TYPE")
         if extension in {".docx", ".xlsx", ".pptx"} and not prefix.startswith(b"PK\x03\x04"):
@@ -263,6 +319,9 @@ async def create_text_file(
     if _text_extension(clean) not in TEXT_EXTENSIONS:
         raise FilesError("UNSUPPORTED_TYPE")
     await _parent(session, user, parent_id)
+    page_limit = await _knowledge_page_limit(session, user, parent_id, clean)
+    if page_limit is not None and len(content) > page_limit:
+        raise FilesError("PAGE_TOO_LARGE")
     taken = await session.scalar(
         select(Node.id).where(
             Node.user_id == user.id,
@@ -289,6 +348,9 @@ async def update_text_file(
         raise FilesError("NODE_NOT_FOUND")
     if _text_extension(node.name) not in TEXT_EXTENSIONS:
         raise FilesError("UNSUPPORTED_TYPE")
+    page_limit = await _knowledge_page_limit(session, user, node.parent_id, node.name)
+    if page_limit is not None and len(content) > page_limit:
+        raise FilesError("PAGE_TOO_LARGE")
     return await upload_file(session, storage, user, node.parent_id, node.name, _text_chunks(content))
 
 

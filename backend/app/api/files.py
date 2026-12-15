@@ -4,7 +4,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from app.auth.rate_limit import enforce_user_rate_limit
 from app.db.models import FileVersion, Node, User
 from app.modules.guard import require_module
 from app.services import files as service
+from app.services import knowledge as knowledge_service
 from app.services.files import FilesError
 from app.services.indexing import latest_document, retry_latest_document
 from app.services.module_settings import enabled_module_keys
@@ -103,6 +104,35 @@ class SearchOut(BaseModel):
     results: list[CitationOut]
 
 
+class KnowledgePageSummary(BaseModel):
+    path: str
+    node_id: str
+    version: int
+
+
+class KnowledgePageListOut(BaseModel):
+    pages: list[KnowledgePageSummary]
+
+
+class KnowledgePageOut(KnowledgePageSummary):
+    content: str
+    href: str
+
+
+class KnowledgePageUpdate(BaseModel):
+    content: str | None = Field(default=None, max_length=knowledge_service.MAX_PAGE_CHARACTERS)
+    section: str | None = Field(default=None, min_length=1, max_length=120)
+    patch: str | None = Field(default=None, max_length=knowledge_service.MAX_PAGE_CHARACTERS)
+
+    @model_validator(mode="after")
+    def validate_update_mode(self) -> "KnowledgePageUpdate":
+        replace_mode = self.content is not None and self.section is None and self.patch is None
+        patch_mode = self.content is None and self.section is not None and self.patch is not None
+        if not (replace_mode or patch_mode):
+            raise ValueError("Provide either full content or a section and patch")
+        return self
+
+
 def _node(node: Node, size: int | None = None) -> NodeOut:
     return NodeOut(
         id=node.id,
@@ -127,8 +157,87 @@ def _error(exc: FilesError) -> HTTPException:
         "MOVE_CYCLE": 422,
         "CONTENT_REQUIRED": 422,
         "CONTENT_UNAVAILABLE": 422,
+        "PAGE_TOO_LARGE": 413,
     }.get(exc.code, 400)
     return HTTPException(status_code=status, detail=exc.code)
+
+
+def _knowledge_error(exc: knowledge_service.KnowledgeError) -> HTTPException:
+    status = {
+        "INVALID_PATH": 422,
+        "INVALID_UPDATE": 422,
+        "SECTION_NOT_FOUND": 422,
+        "SECTION_AMBIGUOUS": 422,
+        "PAGE_TOO_LARGE": 413,
+        "PAGE_NOT_FOUND": 404,
+        "ROOT_CONFLICT": 409,
+        "PAGE_CONFLICT": 409,
+        "NAME_CONFLICT": 409,
+    }.get(exc.code, 400)
+    return HTTPException(status_code=status, detail=exc.code)
+
+
+def _knowledge_page(page: knowledge_service.Page) -> KnowledgePageOut:
+    return KnowledgePageOut(
+        path=page.path,
+        node_id=page.node.id,
+        version=page.version.version,
+        content=page.content,
+        href=knowledge_service.version_href(page),
+    )
+
+
+@router.get("/files/knowledge/pages", response_model=KnowledgePageListOut)
+async def get_knowledge_pages(
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_user_scoped_session),
+    storage: Storage = Depends(get_storage),
+) -> KnowledgePageListOut:
+    try:
+        rows = await knowledge_service.list_pages(session, storage, user)
+    except knowledge_service.KnowledgeError as exc:
+        raise _knowledge_error(exc) from exc
+    return KnowledgePageListOut(pages=[KnowledgePageSummary.model_validate(row) for row in rows])
+
+
+@router.get("/files/knowledge/pages/content", response_model=KnowledgePageOut)
+async def get_knowledge_page(
+    path: str = Query(min_length=1, max_length=220),
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_user_scoped_session),
+    storage: Storage = Depends(get_storage),
+) -> KnowledgePageOut:
+    try:
+        page = await knowledge_service.read_page(session, storage, user, path)
+    except knowledge_service.KnowledgeError as exc:
+        raise _knowledge_error(exc) from exc
+    if page is None:
+        raise HTTPException(status_code=404, detail="PAGE_NOT_FOUND")
+    return _knowledge_page(page)
+
+
+@router.put("/files/knowledge/pages/content", response_model=KnowledgePageOut)
+async def put_knowledge_page(
+    body: KnowledgePageUpdate,
+    path: str = Query(min_length=1, max_length=220),
+    user: User = Depends(current_active_user),
+    session: AsyncSession = Depends(get_user_scoped_session),
+    storage: Storage = Depends(get_storage),
+) -> KnowledgePageOut:
+    try:
+        page = await knowledge_service.update_page(
+            session,
+            storage,
+            user,
+            path,
+            content=body.content,
+            section=body.section,
+            patch=body.patch,
+            actor="user",
+        )
+    except knowledge_service.KnowledgeError as exc:
+        raise _knowledge_error(exc) from exc
+    return _knowledge_page(page)
 
 
 @router.get("/files/nodes", response_model=list[NodeOut])

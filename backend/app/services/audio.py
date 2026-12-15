@@ -11,12 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.providers import SpeechProvider
 from app.db.base import new_id
 from app.db.models import Chunk, Document, Memo, User
+from app.services import usage
 from app.services.audio_formats import TYPES as _TYPES
 from app.services.audio_formats import matches_signature as _matches_signature
 from app.services.extraction import chunk_text
 from app.services.speech import MAX_SPEECH_CHARS, SPEECH_CHUNK_CHARS
 from app.services.speech import join_wav as _join_wav
-from app.services import usage
 from app.storage.base import Storage, StorageTooLarge
 
 logger = logging.getLogger(__name__)

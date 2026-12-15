@@ -6,7 +6,7 @@ For operators of a Fidus instance started with `./start.sh` (locally or on an ow
 
 | Item | Where | In a backup |
 | --- | --- | --- |
-| Accounts, conversations, tasks, memories, documents, chunks, tokens (hashed), usage counters, audit log | PostgreSQL, volume `db_data` | yes (`db.dump`) |
+| Accounts, conversations, tasks, Knowledge page metadata, documents, chunks, tokens (hashed), usage counters, audit log | PostgreSQL, volume `db_data` | yes (`db.dump`) |
 | Uploaded files, audio memos, cached read-aloud audio | volume `files_data` (`/data/files`) | yes (`files.tar.gz`) |
 | Secrets and settings | `.env` | no, back it up separately and securely |
 | Job queue, rate-limit counters, heartbeat | volume `redis_data` | no; queued but unprocessed jobs are lost, counters reset |

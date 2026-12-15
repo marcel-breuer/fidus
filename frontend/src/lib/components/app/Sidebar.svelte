@@ -8,6 +8,7 @@
 	let { modules, current = '', admin = false }: { modules: ModuleEntry[]; current?: string; admin?: boolean } = $props();
 	const t = getT();
 	const extra = $derived([
+		{ href: '/settings', label: t('nav.settings') },
 		{ href: '/settings/tokens', label: t('nav.tokens') },
 		{ href: '/settings/usage', label: t('nav.usage') },
 		...(admin ? [{ href: '/admin', label: t('nav.admin') }] : [])

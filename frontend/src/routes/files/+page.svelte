@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import { tick } from 'svelte';
 	import {
 		buildBreadcrumbs, createFolder as createFolderRequest, deleteNode, formatFileSize,
 		getTextFile, listFileNodes, listFileVersions, renameNode, restoreTextVersion, saveTextFile, uploadFile, validateFile,
@@ -34,6 +35,7 @@
 	let editName = $state('');
 	let knownFolders = $state<Map<string, Pick<FileNode, 'id' | 'parent_id' | 'name'>>>(new Map());
 	let versions = $state<Record<string, FileVersion[]>>({});
+	let versionsOpen = $state<Record<string, boolean>>({});
 	let documentStates = $state<Record<string, DocumentStatus>>({});
 	let searchQuery = $state('');
 	let searchResults = $state<Citation[]>([]);
@@ -65,7 +67,7 @@
 	}, 300);
 
 	function messageFor(code: string): string {
-		const keys: Record<string, 'files.invalidName' | 'files.unsupportedType' | 'files.nameConflict' | 'files.notFound' | 'files.moveCycle' | 'files.uploadTooLarge' | 'files.versionConflict' | 'files.versionNotFound' | 'files.contentUnavailable' | 'common.rateLimited'> = {
+		const keys: Record<string, 'files.invalidName' | 'files.unsupportedType' | 'files.nameConflict' | 'files.notFound' | 'files.moveCycle' | 'files.uploadTooLarge' | 'files.pageTooLarge' | 'files.versionConflict' | 'files.versionNotFound' | 'files.contentUnavailable' | 'common.rateLimited'> = {
 			INVALID_NAME: 'files.invalidName',
 			UNSUPPORTED_TYPE: 'files.unsupportedType',
 			NAME_CONFLICT: 'files.nameConflict',
@@ -73,6 +75,7 @@
 			NODE_NOT_FOUND: 'files.notFound',
 			MOVE_CYCLE: 'files.moveCycle',
 			FILE_TOO_LARGE: 'files.uploadTooLarge',
+			PAGE_TOO_LARGE: 'files.pageTooLarge',
 			RATE_LIMITED: 'common.rateLimited',
 			VERSION_CONFLICT: 'files.versionConflict',
 			VERSION_NOT_FOUND: 'files.versionNotFound',
@@ -81,7 +84,7 @@
 		return t(keys[code] ?? 'files.error');
 	}
 
-	async function refresh(currentFolder: string | null = folderId) {
+	async function refresh(currentFolder: string | null = folderId, targetHash = page.url.hash) {
 		loading = true;
 		error = '';
 		try {
@@ -89,6 +92,16 @@
 			const next = new Map(knownFolders);
 			for (const item of items) if (item.kind === 'folder') next.set(item.id, item);
 			knownFolders = next;
+			const target = targetHash.match(/^#version-([0-9A-HJKMNP-TV-Z]{26})-(\d+)$/);
+			if (target) {
+				const node = items.find((item) => item.id === target[1] && item.kind === 'file');
+				if (node) {
+					versionsOpen = { ...versionsOpen, [node.id]: true };
+					await loadVersions(node);
+					await tick();
+					document.getElementById(targetHash.slice(1))?.scrollIntoView({ block: 'center' });
+				}
+			}
 		} catch (cause) {
 			error = messageFor(cause instanceof Error ? cause.message : '');
 			items = [];
@@ -97,7 +110,7 @@
 		}
 	}
 
-	$effect(() => { void refresh(folderId); });
+	$effect(() => { void refresh(folderId, page.url.hash); });
 
 	$effect(() => {
 		const pending = items.filter((item) => item.kind === 'file' && (!documentStates[item.id] || documentStates[item.id].status === 'pending'));
@@ -352,7 +365,7 @@
 			</Table.Header>
 			<Table.Body>
 				{#each items as item (item.id)}
-					<Table.Row>
+					<Table.Row id={`file-${item.id}`}>
 						<Table.Cell class="min-w-48 whitespace-normal align-top [overflow-wrap:anywhere]">
 							{#if editingId === item.id}
 								<div class="flex flex-wrap items-end gap-2.5"><div class="grid gap-1.5"><Label for={`rename-${item.id}`} class="font-semibold">{t('files.rename')}</Label><Input id={`rename-${item.id}`} bind:value={editName} maxlength={255} /></div><Button type="button" onclick={() => saveRename(item)}>{t('files.save')}</Button><Button type="button" variant="outline" onclick={() => editingId = null}>{t('files.cancel')}</Button></div>
@@ -368,7 +381,7 @@
 									{#if isTextFile(item)}<Button type="button" variant="outline" onclick={() => void openEditor(item)}>{t('files.edit')}</Button>{/if}
 									{#if documentStates[item.id]}<span class="my-1 text-muted-foreground [overflow-wrap:anywhere]" role="status">{statusLabel(documentStates[item.id])}</span>{#if documentStates[item.id].status === 'failed'}<Button type="button" variant="outline" onclick={() => reindex(item)}>{t('files.reindex')}</Button>{/if}{/if}
 									<Button variant="outline" href={`/api/v1/files/nodes/${encodeURIComponent(item.id)}/download`}>{t('files.download')}</Button>
-									<Collapsible class="self-center" onOpenChange={(open) => { if (open) void loadVersions(item); }}><CollapsibleTrigger class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md bg-transparent p-0 text-left text-inherit focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&[data-state=open]>svg]:rotate-90"><ChevronRightIcon class="size-4 shrink-0 transition-transform" aria-hidden="true" />{t('files.versions')}</CollapsibleTrigger><CollapsibleContent>{#if versions[item.id]}<ol class="min-w-[min(18rem,75vw)] pl-5">{#each versions[item.id] as version (version.id)}<li class="grid gap-1 py-1"><div class="flex flex-wrap items-center gap-2"><a class="text-primary underline" href={`/api/v1/files/nodes/${encodeURIComponent(item.id)}/download?version=${version.version}`}>{t('files.versions')} {version.version}</a>{#if isTextFile(item) && version.version !== versions[item.id][0]?.version}<Button type="button" size="sm" variant="outline" onclick={() => void restoreVersion(item, version)}>{t('files.restoreVersion')}</Button>{/if}</div><span class="text-muted-foreground">{formatFileSize(version.size_bytes, page.data.locale)} · {formatDate(page.data.locale, new Date(version.created_at))}</span></li>{/each}</ol>{/if}</CollapsibleContent></Collapsible>
+										<Collapsible class="self-center" open={versionsOpen[item.id] ?? false} onOpenChange={(open) => { versionsOpen = { ...versionsOpen, [item.id]: open }; if (open) void loadVersions(item); }}><CollapsibleTrigger class="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md bg-transparent p-0 text-left text-inherit focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&[data-state=open]>svg]:rotate-90"><ChevronRightIcon class="size-4 shrink-0 transition-transform" aria-hidden="true" />{t('files.versions')}</CollapsibleTrigger><CollapsibleContent>{#if versions[item.id]}<ol class="min-w-[min(18rem,75vw)] pl-5">{#each versions[item.id] as version (version.id)}<li id={`version-${item.id}-${version.version}`} class="grid gap-1 py-1"><div class="flex flex-wrap items-center gap-2"><a class="text-primary underline" href={`/api/v1/files/nodes/${encodeURIComponent(item.id)}/download?version=${version.version}`}>{t('files.versions')} {version.version}</a>{#if isTextFile(item) && version.version !== versions[item.id][0]?.version}<Button type="button" size="sm" variant="outline" onclick={() => void restoreVersion(item, version)}>{t('files.restoreVersion')}</Button>{/if}</div><span class="text-muted-foreground">{formatFileSize(version.size_bytes, page.data.locale)} · {formatDate(page.data.locale, new Date(version.created_at))}</span></li>{/each}</ol>{/if}</CollapsibleContent></Collapsible>
 								{/if}
 								<Button type="button" variant="outline" onclick={() => pendingDelete = item}>{t('files.delete')}</Button>
 							</div>

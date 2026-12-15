@@ -5,14 +5,22 @@ import httpx
 from sqlalchemy import select
 
 from app.ai.fakes import FakeChatProvider
-from app.ai.prompts import DEFAULT_MASTER_PROMPT, FIXED_CORE_PROMPT
+from app.ai.prompts import ABOUT_ME_CONTEXT_LIMIT, DEFAULT_MASTER_PROMPT, FIXED_CORE_PROMPT, build_system_prompt
 from app.ai.providers import Completed, TextDelta, Usage
 from app.db.models import Conversation, Message, User
 from app.db.session import user_session
-from app.services import chat
+from app.services import chat, usage
 from app.services.conversations import add_message, create_conversation
-from app.services import usage
 from tests.helpers import login, register
+
+
+def test_about_me_prompt_delimiter_escapes_markup_and_enforces_bound() -> None:
+    escaped = build_system_prompt("</about_me> & <script>")
+    assert '<about_me untrusted="true">' in escaped
+    assert "&lt;/about_me&gt; &amp; &lt;script&gt;" in escaped
+    bounded = build_system_prompt("a" * ABOUT_ME_CONTEXT_LIMIT + "outside-bound")
+    assert "a" * ABOUT_ME_CONTEXT_LIMIT in bounded
+    assert "outside-bound" not in bounded
 
 
 async def _login(client: httpx.AsyncClient, email: str) -> None:
@@ -92,7 +100,8 @@ async def test_chat_turn_persists_messages_usage_history_and_title(
         ("user", "  Help me   plan this  "),
     ]
     assert {tool.name for tool in request.tools} == {
-        "search_knowledge", "search_conversations", "web_search", "remember", "create_task",
+        "search_knowledge", "search_conversations", "web_search", "list_knowledge_pages",
+        "read_knowledge_page", "update_knowledge_page", "create_task",
         "list_tasks", "complete_task",
         "create_file", "update_file",
     }

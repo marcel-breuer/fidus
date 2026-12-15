@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AgentAction, User
-from app.services import agent_tools, audit, module_settings
+from app.services import agent_tools, audit, knowledge, module_settings
 from app.storage.base import Storage
 
 logger = logging.getLogger(__name__)
@@ -36,6 +36,31 @@ async def outcome_context(session: AsyncSession, user: User, conversation_id: st
         f"The user {decision} the proposed {action.tool} action. Outcome: {action.status}. "
         "Continue the conversation and acknowledge this result."
     )
+
+
+async def knowledge_notice_for_action(
+    session: AsyncSession,
+    user: User,
+    conversation_id: str,
+    action_id: str,
+    storage: Storage,
+) -> dict[str, str | int] | None:
+    action = await session.scalar(select(AgentAction).where(
+        AgentAction.id == action_id,
+        AgentAction.user_id == user.id,
+        AgentAction.conversation_id == conversation_id,
+    ))
+    if action is None or action.status != "approved" or action.tool != "update_knowledge_page":
+        return None
+    tool = agent_tools.REGISTRY[action.tool]
+    try:
+        arguments = tool.input_model.model_validate(action.arguments)
+        page = await knowledge.read_page(session, storage, user, arguments.path)
+    except (ValidationError, knowledge.KnowledgeError):
+        return None
+    if page is None:
+        return None
+    return {"path": page.path, "version": page.version.version, "href": knowledge.version_href(page)}
 
 
 async def create_pending(
@@ -88,7 +113,9 @@ async def decide(
             arguments = tool.input_model.model_validate(action.arguments)
             # The savepoint keeps a failed tool from discarding the recorded decision.
             async with session.begin_nested():
-                context = agent_tools.ToolContext(user=user, session=session, storage=storage)
+                context = agent_tools.ToolContext(
+                    user=user, session=session, storage=storage, conversation_id=action.conversation_id
+                )
                 await agent_tools.run_tool(context, tool, arguments)
             action.status = "approved"
         except (ValidationError, agent_tools.ToolError):
