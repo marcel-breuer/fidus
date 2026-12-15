@@ -26,7 +26,7 @@ from app.services import (
     agent_tools,
     chat_attachments,
     conversations,
-    memories,
+    knowledge,
     module_settings,
     usage,
 )
@@ -91,8 +91,16 @@ class ActionProposed:
     status: str = "pending"
 
 
+@dataclass(frozen=True)
+class KnowledgeUpdated:
+    path: str
+    version: int
+    href: str
+
+
 type ChatStreamEvent = (
-    UserMessageStored | ContextReady | Delta | ToolStatus | SourcesFound | ActionProposed | Done | Error
+    UserMessageStored | ContextReady | Delta | ToolStatus | SourcesFound | ActionProposed
+    | KnowledgeUpdated | Done | Error
 )
 
 
@@ -137,8 +145,10 @@ async def run_chat_turn(
     storage: Storage | None = None,
     attachment_ids: list[str] | None = None,
     decision_notice: str | None = None,
+    knowledge_notice: dict[str, str | int] | None = None,
 ) -> AsyncIterator[ChatStreamEvent]:
     current_time = now or datetime.now(UTC)
+    action_knowledge_notice = knowledge_notice
     normalized_title = " ".join(user_text.split())[:60]
 
     async with user_session(user.id) as session:
@@ -178,19 +188,31 @@ async def run_chat_turn(
                 Message.deleted_at.is_(None),
             ).order_by(Message.created_at, Message.id)
         )).all())
-        remembered = await memories.memories_for_context(session, user)
+        enabled_modules = await module_settings.enabled_module_keys(session)
+        about_me = None
+        if "files" in enabled_modules and storage is not None:
+            about_me = await knowledge.about_me_context(
+                session, storage, user, conversation_id=conversation_id
+            )
         write_mode = await agent_settings.get_write_mode(session, user)
+        knowledge_auto_write = await agent_settings.get_knowledge_auto_write(session, user)
         master_prompt = await agent_settings.get_master_prompt(session, user)
         tools = agent_tools.available_tools(
-            await module_settings.enabled_module_keys(session),
+            enabled_modules,
             has_embedder=embedder is not None,
             has_web_search=web_search is not None,
             has_storage=storage is not None,
         )
-    system = build_system_prompt(remembered, master_prompt)
+    system = build_system_prompt(about_me, master_prompt)
     history = build_history(rows)
     if decision_notice:
         history.append(ChatMessage(role="system", content=f"<action_outcome>{decision_notice}</action_outcome>"))
+    if action_knowledge_notice is not None:
+        yield KnowledgeUpdated(
+            str(action_knowledge_notice["path"]),
+            int(action_knowledge_notice["version"]),
+            str(action_knowledge_notice["href"]),
+        )
     if history and history[-1].role == "user":
         latest = history[-1]
         history[-1] = ChatMessage(
@@ -202,7 +224,14 @@ async def run_chat_turn(
     answer: list[str] = []
     sources: list[dict] = attachment_sources
     tool_log: list[dict] = []
+    if action_knowledge_notice is not None:
+        tool_log.append({
+            "name": "update_knowledge_page",
+            "status": "done",
+            "knowledge_updated": action_knowledge_notice,
+        })
     proposals: list[tuple[agent_tools.Tool, dict]] = []
+    knowledge_budget = agent_tools.KnowledgeWriteBudget()
     input_tokens = output_tokens = 0
     try:
         for round_number in range(MAX_TOOL_ROUNDS + 1):
@@ -229,12 +258,22 @@ async def run_chat_turn(
             awaiting_user = False
             for call in calls:
                 history.append(ChatMessage(role="assistant", content="", tool_call=call))
-                payload, status = await _handle_call(
-                    user, call, by_name, write_mode, sources, proposals, embedder, web_search, storage,
+                payload, status, ui_notice = await _handle_call(
+                    user, conversation_id, call, by_name, write_mode, knowledge_auto_write,
+                    knowledge_budget, sources, proposals, embedder, web_search, storage,
                 )
                 awaiting_user = awaiting_user or status == "awaiting_confirmation"
-                tool_log.append({"name": call.name, "status": status})
+                log_entry: dict = {"name": call.name, "status": status}
+                if ui_notice is not None:
+                    log_entry["knowledge_updated"] = ui_notice
+                tool_log.append(log_entry)
                 yield ToolStatus(call.name, status)
+                if ui_notice is not None:
+                    yield KnowledgeUpdated(
+                        str(ui_notice["path"]),
+                        int(ui_notice["version"]),
+                        str(ui_notice["href"]),
+                    )
                 history.append(ChatMessage(role="tool", content=_tool_output(payload), tool_call_id=call.id))
             if awaiting_user:
                 break
@@ -288,48 +327,52 @@ async def run_chat_turn(
 
 async def _handle_call(
     user: User,
+    conversation_id: str,
     call: ToolCall,
     by_name: dict[str, agent_tools.Tool],
     write_mode: str,
+    knowledge_auto_write: bool,
+    knowledge_budget: agent_tools.KnowledgeWriteBudget,
     sources: list[dict],
     proposals: list[tuple[agent_tools.Tool, dict]],
     embedder: EmbeddingProvider | None,
     web_search: WebSearchProvider | None,
     storage: Storage | None,
-) -> tuple[dict, str]:
+) -> tuple[dict, str, dict[str, str | int] | None]:
     """Run or defer one model-requested tool call. Returns the model-facing payload and a UI status."""
     tool = by_name.get(call.name)
     if tool is None:
-        return {"error": "UNKNOWN_TOOL"}, "error"
+        return {"error": "UNKNOWN_TOOL"}, "error", None
     try:
         arguments = tool.input_model.model_validate_json(call.arguments_json)
     except ValidationError:
-        return {"error": "INVALID_ARGUMENTS"}, "error"
-    if tool.write and write_mode == "ask":
+        return {"error": "INVALID_ARGUMENTS"}, "error", None
+    if tool.write and write_mode == "ask" and not (tool.knowledge_write and knowledge_auto_write):
         proposals.append((tool, arguments.model_dump(mode="json")))
-        return {"status": "awaiting_user_confirmation"}, "awaiting_confirmation"
+        return {"status": "awaiting_user_confirmation"}, "awaiting_confirmation", None
     info: dict = {}
     try:
         async with user_session(user.id) as session:
             info = session.info
             context = agent_tools.ToolContext(
-                user=user, session=session, embedder=embedder, web_search=web_search, storage=storage
+                user=user, session=session, embedder=embedder, web_search=web_search, storage=storage,
+                conversation_id=conversation_id, knowledge_write_budget=knowledge_budget,
             )
             output = await agent_tools.run_tool(context, tool, arguments)
     except agent_tools.ToolError as exc:
         await _discard_blobs(info)
-        return {"error": exc.code}, "error"
+        return {"error": exc.code}, "error", None
     except Exception:
         logger.warning("Tool %s failed", tool.name, exc_info=True)
         await _discard_blobs(info)
-        return {"error": "TOOL_FAILED"}, "error"
+        return {"error": "TOOL_FAILED"}, "error", None
     info.pop("file_storage_cleanup", None)
     for callback in info.pop("after_commit", []):
         try:
             await callback()
         except Exception:
             logger.warning("Post-commit callback failed", exc_info=True)
-    return _number(output, sources), "done"
+    return _number(output, sources), "done", output.ui_notice
 
 
 async def _discard_blobs(info: dict) -> None:

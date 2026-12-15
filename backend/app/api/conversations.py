@@ -154,6 +154,10 @@ async def _chat_events(
                 yield _sse("tool", {"name": current.name, "status": current.status})
             elif isinstance(current, chat_service.SourcesFound):
                 yield _sse("citations", {"items": current.items})
+            elif isinstance(current, chat_service.KnowledgeUpdated):
+                yield _sse("knowledge_updated", {
+                    "path": current.path, "version": current.version, "href": current.href,
+                })
             elif isinstance(current, chat_service.ActionProposed):
                 yield _sse("action", {
                     "id": current.id, "tool": current.tool,
@@ -342,9 +346,12 @@ async def continue_after_action(
         raise HTTPException(status_code=404, detail="ACTION_NOT_FOUND") from exc
     except agent_actions.ActionNotPending as exc:
         raise HTTPException(status_code=409, detail="ACTION_NOT_PENDING") from exc
+    knowledge_notice = await agent_actions.knowledge_notice_for_action(
+        session, user, conversation_id, action_id, storage
+    )
     events = chat_service.run_chat_turn(
         user, conversation_id, "", provider, embedder=embedder, web_search=web_search,
-        storage=storage, decision_notice=notice,
+        storage=storage, decision_notice=notice, knowledge_notice=knowledge_notice,
     )
     try:
         initial = await events.__anext__()

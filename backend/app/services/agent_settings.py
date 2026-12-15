@@ -10,6 +10,7 @@ from app.services import audit
 
 type WriteMode = Literal["ask", "allow"]
 MAX_MASTER_PROMPT_LENGTH = 5000
+DEFAULT_KNOWLEDGE_AUTO_WRITE = True
 
 
 async def get_write_mode(session: AsyncSession, user: User) -> WriteMode:
@@ -25,6 +26,22 @@ async def set_write_mode(session: AsyncSession, user: User, mode: WriteMode) -> 
         setting.write_mode = mode
     await session.flush()
     return mode
+
+
+async def get_knowledge_auto_write(session: AsyncSession, user: User) -> bool:
+    setting = await session.get(AgentSetting, user.id)
+    return DEFAULT_KNOWLEDGE_AUTO_WRITE if setting is None else setting.knowledge_auto_write
+
+
+async def set_knowledge_auto_write(session: AsyncSession, user: User, enabled: bool) -> bool:
+    setting = await session.get(AgentSetting, user.id)
+    if setting is None:
+        setting = AgentSetting(user_id=user.id, knowledge_auto_write=enabled)
+        session.add(setting)
+    else:
+        setting.knowledge_auto_write = enabled
+    await session.flush()
+    return enabled
 
 
 async def get_master_prompt(session: AsyncSession, user: User) -> str:

@@ -35,7 +35,10 @@
 	let { conversationId = null }: { conversationId?: string | null } = $props();
 	const t = getT();
 	const messagesCatalog = catalogs.en;
-	type DisplayMessage = Pick<ChatMessage, 'id' | 'role' | 'content' | 'created_at' | 'citations' | 'attachments'>;
+	type KnowledgeNotice = { path: string; version: number; href: string };
+	type DisplayMessage = Pick<ChatMessage, 'id' | 'role' | 'content' | 'created_at' | 'citations' | 'attachments' | 'tool_calls'> & {
+		knowledge_updates?: KnowledgeNotice[];
+	};
 	let conversations = $state<Conversation[]>([]);
 	let messages = $state<DisplayMessage[]>([]);
 	let activeId = $state<string | null>(untrack(() => conversationId));
@@ -104,7 +107,10 @@
 		try {
 			conversations = await listConversations();
 			if (activeId) {
-				messages = await listMessages(activeId);
+				messages = (await listMessages(activeId)).map((message) => ({
+					...message,
+					knowledge_updates: storedKnowledgeUpdates(message.tool_calls)
+				}));
 				actions = await listActions(activeId);
 			}
 		} catch {
@@ -112,6 +118,19 @@
 		} finally {
 			loading = false;
 		}
+	}
+
+	function storedKnowledgeUpdates(value: unknown): KnowledgeNotice[] {
+		if (!Array.isArray(value)) return [];
+		return value.flatMap((item) => {
+			if (!item || typeof item !== 'object') return [];
+			const notice = (item as Record<string, unknown>).knowledge_updated;
+			if (!notice || typeof notice !== 'object') return [];
+			const row = notice as Record<string, unknown>;
+			if (typeof row.path !== 'string' || typeof row.version !== 'number' || typeof row.href !== 'string') return [];
+			if (!row.href.startsWith('/files') || row.href.startsWith('//')) return [];
+			return [{ path: row.path, version: row.version, href: row.href }];
+		});
 	}
 
 	$effect(() => {
@@ -186,6 +205,18 @@
 		} else if (event.event === 'tool') {
 			activeTool = event.data.status === 'running' ? event.data.name : '';
 			toolFailed = event.data.status === 'error' ? event.data.name : toolFailed;
+		} else if (event.event === 'knowledge_updated') {
+			const notice = event.data;
+			const assistant = messages.find((message) => message.id === 'streaming-assistant');
+			if (assistant) {
+				messages = messages.map((message) => message.id === 'streaming-assistant'
+					? { ...message, knowledge_updates: [...(message.knowledge_updates ?? []), notice] } : message);
+			} else {
+				messages = [...messages, {
+					id: 'streaming-assistant', role: 'assistant', content: '', created_at: new Date().toISOString(),
+					citations: null, attachments: [], tool_calls: null, knowledge_updates: [notice]
+				}];
+			}
 		} else if (event.event === 'citations') {
 			streamSources = event.data.items;
 		} else if (event.event === 'action') {
@@ -203,7 +234,7 @@
 			activeTool = '';
 			let assistant = messages.find((message) => message.id === 'streaming-assistant');
 			if (!assistant) {
-				assistant = { id: 'streaming-assistant', role: 'assistant', content: '', created_at: new Date().toISOString(), citations: null, attachments: [] };
+				assistant = { id: 'streaming-assistant', role: 'assistant', content: '', created_at: new Date().toISOString(), citations: null, attachments: [], tool_calls: null, knowledge_updates: [] };
 				messages = [...messages, assistant];
 			}
 			messages = messages.map((message) => message.id === 'streaming-assistant'
@@ -222,7 +253,9 @@
 					content: '',
 					created_at: new Date().toISOString(),
 					citations: streamSources,
-					attachments: []
+					attachments: [],
+					tool_calls: null,
+					knowledge_updates: []
 				}];
 			}
 			conversations = conversations.map((item) => item.id === activeId
@@ -464,7 +497,6 @@
 		<div class="mb-3 grid gap-3">
 			<h1 class="m-0 text-[1.05rem] font-bold">{t('chat.conversations')}</h1>
 			<Button variant="outline" onclick={startNew} disabled={streaming}>{t('chat.new')}</Button>
-			<a class="text-[0.85rem]" href="/chat/memories">{t('chat.memoryLink')}</a>
 			<a class="text-[0.85rem]" href="/chat/audit">{t('chat.audit.link')}</a>
 		</div>
 		{#if loading}
@@ -519,6 +551,13 @@
 						{#if message.attachments?.length}
 							<ul class="mx-0 mt-1.5 mb-0 flex list-none flex-wrap gap-1.5 p-0 text-[0.8rem]" aria-label={t('chat.attachments')}>
 								{#each message.attachments ?? [] as attachment (attachment.id)}<li class="rounded-md bg-(--glass-inset-fill) px-2 py-1 [overflow-wrap:anywhere]">{attachment.filename}</li>{/each}
+							</ul>
+						{/if}
+						{#if message.role === 'assistant' && message.knowledge_updates?.length}
+							<ul class="my-2 grid list-none gap-1 p-0 text-sm" aria-label={t('chat.knowledgeUpdates')}>
+								{#each message.knowledge_updates as update, index (`${update.path}-${update.version}-${index}`)}
+									<li class="glass-inset rounded-lg px-3 py-2"><a class="text-primary underline" href={update.href}>{t('chat.knowledgeUpdated', { page: update.path })}</a><span class="ml-2 text-muted-foreground">{t('chat.knowledgeVersion', { version: update.version })}</span></li>
+								{/each}
 							</ul>
 						{/if}
 						{#if message.role === 'assistant'}

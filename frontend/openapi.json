@@ -343,8 +343,44 @@
         "title": "AgentActionOut",
         "type": "object"
       },
+      "AgentSettingsIn": {
+        "properties": {
+          "knowledge_auto_write": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Knowledge Auto Write"
+          },
+          "write_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ask",
+                  "allow"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Write Mode"
+          }
+        },
+        "title": "AgentSettingsIn",
+        "type": "object"
+      },
       "AgentSettingsOut": {
         "properties": {
+          "knowledge_auto_write": {
+            "title": "Knowledge Auto Write",
+            "type": "boolean"
+          },
           "write_mode": {
             "enum": [
               "ask",
@@ -355,7 +391,8 @@
           }
         },
         "required": [
-          "write_mode"
+          "write_mode",
+          "knowledge_auto_write"
         ],
         "title": "AgentSettingsOut",
         "type": "object"
@@ -1141,6 +1178,121 @@
         "title": "InvitationOut",
         "type": "object"
       },
+      "KnowledgePageListOut": {
+        "properties": {
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgePageSummary"
+            },
+            "title": "Pages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "pages"
+        ],
+        "title": "KnowledgePageListOut",
+        "type": "object"
+      },
+      "KnowledgePageOut": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "node_id",
+          "version",
+          "content",
+          "href"
+        ],
+        "title": "KnowledgePageOut",
+        "type": "object"
+      },
+      "KnowledgePageSummary": {
+        "properties": {
+          "node_id": {
+            "title": "Node Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "node_id",
+          "version"
+        ],
+        "title": "KnowledgePageSummary",
+        "type": "object"
+      },
+      "KnowledgePageUpdate": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "patch": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patch"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          }
+        },
+        "title": "KnowledgePageUpdate",
+        "type": "object"
+      },
       "MasterPromptIn": {
         "properties": {
           "master_prompt": {
@@ -1404,60 +1556,6 @@
           "title"
         ],
         "title": "MemoUpdate",
-        "type": "object"
-      },
-      "MemoryIn": {
-        "properties": {
-          "content": {
-            "maxLength": 1000,
-            "minLength": 1,
-            "title": "Content",
-            "type": "string"
-          }
-        },
-        "required": [
-          "content"
-        ],
-        "title": "MemoryIn",
-        "type": "object"
-      },
-      "MemoryOut": {
-        "properties": {
-          "content": {
-            "title": "Content",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "source": {
-            "enum": [
-              "user",
-              "agent"
-            ],
-            "title": "Source",
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "content",
-          "source",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "MemoryOut",
         "type": "object"
       },
       "MessageOut": {
@@ -3798,7 +3896,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AgentSettingsOut"
+                "$ref": "#/components/schemas/AgentSettingsIn"
               }
             }
           },
@@ -5163,6 +5261,138 @@
         ]
       }
     },
+    "/api/v1/files/knowledge/pages": {
+      "get": {
+        "operationId": "get_knowledge_pages_api_v1_files_knowledge_pages_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgePageListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Get Knowledge Pages",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/knowledge/pages/content": {
+      "get": {
+        "operationId": "get_knowledge_page_api_v1_files_knowledge_pages_content_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 220,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgePageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Get Knowledge Page",
+        "tags": [
+          "files"
+        ]
+      },
+      "put": {
+        "operationId": "put_knowledge_page_api_v1_files_knowledge_pages_content_put",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 220,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgePageUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgePageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Put Knowledge Page",
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/v1/files/nodes": {
       "get": {
         "operationId": "get_children_api_v1_files_nodes_get",
@@ -5975,175 +6205,6 @@
         "summary": "Get Knowledge Search",
         "tags": [
           "files"
-        ]
-      }
-    },
-    "/api/v1/memories": {
-      "get": {
-        "operationId": "get_memories_api_v1_memories_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/MemoryOut"
-                  },
-                  "title": "Response Get Memories Api V1 Memories Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "Get Memories",
-        "tags": [
-          "agent"
-        ]
-      },
-      "post": {
-        "operationId": "post_memory_api_v1_memories_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MemoryIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "Post Memory",
-        "tags": [
-          "agent"
-        ]
-      }
-    },
-    "/api/v1/memories/{memory_id}": {
-      "delete": {
-        "operationId": "remove_memory_api_v1_memories__memory_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "memory_id",
-            "required": true,
-            "schema": {
-              "title": "Memory Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "Remove Memory",
-        "tags": [
-          "agent"
-        ]
-      },
-      "patch": {
-        "operationId": "patch_memory_api_v1_memories__memory_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "memory_id",
-            "required": true,
-            "schema": {
-              "title": "Memory Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MemoryIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "APIKeyCookie": []
-          }
-        ],
-        "summary": "Patch Memory",
-        "tags": [
-          "agent"
         ]
       }
     },

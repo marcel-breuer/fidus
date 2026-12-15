@@ -1,10 +1,10 @@
 import type { components } from './schema';
 import { createApiClient } from './http';
 
-export type Memory = components['schemas']['MemoryOut'];
 export type AgentAction = components['schemas']['AgentActionOut'];
 export type AgentAuditEntry = components['schemas']['AuditEntryOut'];
 export type WriteMode = components['schemas']['AgentSettingsOut']['write_mode'];
+export type AgentSettings = components['schemas']['AgentSettingsOut'];
 export type MasterPrompt = components['schemas']['MasterPromptOut']['master_prompt'];
 
 /** A source the assistant relied on; `ref` matches the [n] markers in the answer. */
@@ -20,44 +20,28 @@ function assertOk(response: Response): void {
 	if (!response.ok) throw new Error(`Agent request failed: ${response.status}`);
 }
 
-export async function listMemories(): Promise<Memory[]> {
-	const { data, response } = await api.GET('/api/v1/memories');
-	assertOk(response);
-	return data as Memory[];
-}
-
-export async function createMemory(content: string): Promise<Memory> {
-	const { data, response } = await api.POST('/api/v1/memories', { body: { content } });
-	assertOk(response);
-	return data as Memory;
-}
-
-export async function updateMemory(id: string, content: string): Promise<Memory> {
-	const { data, response } = await api.PATCH('/api/v1/memories/{memory_id}', {
-		params: { path: { memory_id: id } },
-		body: { content }
-	});
-	assertOk(response);
-	return data as Memory;
-}
-
-export async function deleteMemory(id: string): Promise<void> {
-	const { response } = await api.DELETE('/api/v1/memories/{memory_id}', {
-		params: { path: { memory_id: id } }
-	});
-	assertOk(response);
-}
-
 export async function getWriteMode(): Promise<WriteMode> {
 	const { data, response } = await api.GET('/api/v1/agent/settings');
 	assertOk(response);
 	return (data as { write_mode: WriteMode }).write_mode;
 }
 
+export async function getAgentSettings(): Promise<AgentSettings> {
+	const { data, response } = await api.GET('/api/v1/agent/settings');
+	assertOk(response);
+	return data as AgentSettings;
+}
+
 export async function setWriteMode(writeMode: WriteMode): Promise<WriteMode> {
 	const { data, response } = await api.PUT('/api/v1/agent/settings', { body: { write_mode: writeMode } });
 	assertOk(response);
 	return (data as { write_mode: WriteMode }).write_mode;
+}
+
+export async function setKnowledgeAutoWrite(enabled: boolean): Promise<boolean> {
+	const { data, response } = await api.PUT('/api/v1/agent/settings', { body: { knowledge_auto_write: enabled } });
+	assertOk(response);
+	return (data as AgentSettings).knowledge_auto_write;
 }
 
 export async function getMasterPrompt(): Promise<MasterPrompt> {
@@ -142,6 +126,11 @@ export function actionSummary(action: Pick<AgentAction, 'tool' | 'arguments'>): 
 		const name = typeof args.name === 'string' ? args.name : '';
 		return [name, content].filter(Boolean).join(': ');
 	}
-	const text = action.tool === 'remember' ? args.content : args.title;
+	if (action.tool === 'update_knowledge_page') {
+		const content = typeof args.content === 'string' ? preview(args.content) : typeof args.patch === 'string' ? preview(args.patch) : '';
+		const path = typeof args.path === 'string' ? args.path : '';
+		return [path, content].filter(Boolean).join(': ');
+	}
+	const text = args.title;
 	return typeof text === 'string' ? text : '';
 }

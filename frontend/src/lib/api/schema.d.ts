@@ -643,6 +643,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/files/knowledge/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Knowledge Pages */
+        get: operations["get_knowledge_pages_api_v1_files_knowledge_pages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/knowledge/pages/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Knowledge Page */
+        get: operations["get_knowledge_page_api_v1_files_knowledge_pages_content_get"];
+        /** Put Knowledge Page */
+        put: operations["put_knowledge_page_api_v1_files_knowledge_pages_content_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/nodes": {
         parameters: {
             query?: never;
@@ -882,42 +917,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/api/v1/memories": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Memories */
-        get: operations["get_memories_api_v1_memories_get"];
-        put?: never;
-        /** Post Memory */
-        post: operations["post_memory_api_v1_memories_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/memories/{memory_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** Remove Memory */
-        delete: operations["remove_memory_api_v1_memories__memory_id__delete"];
-        options?: never;
-        head?: never;
-        /** Patch Memory */
-        patch: operations["patch_memory_api_v1_memories__memory_id__patch"];
         trace?: never;
     };
     "/api/v1/modules": {
@@ -1422,8 +1421,17 @@ export interface components {
             /** Tool */
             tool: string;
         };
+        /** AgentSettingsIn */
+        AgentSettingsIn: {
+            /** Knowledge Auto Write */
+            knowledge_auto_write?: boolean | null;
+            /** Write Mode */
+            write_mode?: ("ask" | "allow") | null;
+        };
         /** AgentSettingsOut */
         AgentSettingsOut: {
+            /** Knowledge Auto Write */
+            knowledge_auto_write: boolean;
             /**
              * Write Mode
              * @enum {string}
@@ -1703,6 +1711,42 @@ export interface components {
             /** Id */
             id: string;
         };
+        /** KnowledgePageListOut */
+        KnowledgePageListOut: {
+            /** Pages */
+            pages: components["schemas"]["KnowledgePageSummary"][];
+        };
+        /** KnowledgePageOut */
+        KnowledgePageOut: {
+            /** Content */
+            content: string;
+            /** Href */
+            href: string;
+            /** Node Id */
+            node_id: string;
+            /** Path */
+            path: string;
+            /** Version */
+            version: number;
+        };
+        /** KnowledgePageSummary */
+        KnowledgePageSummary: {
+            /** Node Id */
+            node_id: string;
+            /** Path */
+            path: string;
+            /** Version */
+            version: number;
+        };
+        /** KnowledgePageUpdate */
+        KnowledgePageUpdate: {
+            /** Content */
+            content?: string | null;
+            /** Patch */
+            patch?: string | null;
+            /** Section */
+            section?: string | null;
+        };
         /** MasterPromptIn */
         MasterPromptIn: {
             /** Master Prompt */
@@ -1785,33 +1829,6 @@ export interface components {
         MemoUpdate: {
             /** Title */
             title: string;
-        };
-        /** MemoryIn */
-        MemoryIn: {
-            /** Content */
-            content: string;
-        };
-        /** MemoryOut */
-        MemoryOut: {
-            /** Content */
-            content: string;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Id */
-            id: string;
-            /**
-             * Source
-             * @enum {string}
-             */
-            source: "user" | "agent";
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
         };
         /** MessageOut */
         MessageOut: {
@@ -2889,7 +2906,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AgentSettingsOut"];
+                "application/json": components["schemas"]["AgentSettingsIn"];
             };
         };
         responses: {
@@ -3794,6 +3811,92 @@ export interface operations {
             };
         };
     };
+    get_knowledge_pages_api_v1_files_knowledge_pages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgePageListOut"];
+                };
+            };
+        };
+    };
+    get_knowledge_page_api_v1_files_knowledge_pages_content_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgePageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_knowledge_page_api_v1_files_knowledge_pages_content_put: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KnowledgePageUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgePageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_children_api_v1_files_nodes_get: {
         parameters: {
             query?: {
@@ -4310,123 +4413,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SearchOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_memories_api_v1_memories_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryOut"][];
-                };
-            };
-        };
-    };
-    post_memory_api_v1_memories_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemoryIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    remove_memory_api_v1_memories__memory_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                memory_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    patch_memory_api_v1_memories__memory_id__patch: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                memory_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemoryIn"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MemoryOut"];
                 };
             };
             /** @description Validation Error */

@@ -47,6 +47,13 @@ describe('Sidebar', () => {
 		expect(html('en', modules, '/settings/tokens')).toMatch(/href="\/settings\/tokens"[^>]*aria-current="page"|aria-current="page"[^>]*href="\/settings\/tokens"/);
 	});
 
+	it('links to assistant settings in both languages', () => {
+		expect(html('en', modules)).toContain('href="/settings"');
+		expect(html('en', modules)).toContain(translate('en', 'nav.settings'));
+		expect(html('de', [])).toContain(translate('de', 'nav.settings'));
+		expect(html('en', modules, '/settings')).toMatch(/href="\/settings"[^>]*aria-current="page"|aria-current="page"[^>]*href="\/settings"/);
+	});
+
 	it('links to the usage page in both languages', () => {
 		expect(html('en', modules)).toContain('href="/settings/usage"');
 		expect(html('de', [])).toContain('Nutzung');
