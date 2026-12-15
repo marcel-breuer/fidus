@@ -12,11 +12,20 @@
 	import Sidebar from '#lib/components/app/Sidebar.svelte';
 	import ReminderBanner from '#lib/components/app/ReminderBanner.svelte';
 	import RoutineRunBanner from '#lib/components/app/RoutineRunBanner.svelte';
+	import CommandPalette from '#lib/command/CommandPalette.svelte';
+	import { isCommandPaletteShortcut } from '#lib/command/shortcut.ts';
 
 	let { data, children } = $props();
 	provideT(() => data.locale);
 	const t = getT();
 	const languageId = 'language-select';
+	let paletteOpen = $state(false);
+
+	function handlePaletteShortcut(event: KeyboardEvent) {
+		if (!isCommandPaletteShortcut(event, Boolean(data.user))) return;
+		event.preventDefault();
+		paletteOpen = !paletteOpen;
+	}
 
 	async function signOut() {
 		await logout();
@@ -34,7 +43,10 @@
 	}
 </script>
 
+<svelte:window onkeydown={handlePaletteShortcut} />
+
 {#if data.user}
+	<CommandPalette bind:open={paletteOpen} modules={data.modules} isAdmin={data.user.role === 'admin'} locale={data.locale} {setLocale} />
 	<SidebarUi.Provider>
 		<SidebarUi.Root variant="floating" title={t('app.name')} description={t('nav.primary')} closeLabel={t('nav.open')}>
 			<SidebarUi.Header class="p-5 pb-0">

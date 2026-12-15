@@ -32,6 +32,13 @@ def get_embedding_provider() -> EmbeddingProvider:
     return create_openai_embedding_provider(api_key)
 
 
+def get_optional_embedding_provider() -> EmbeddingProvider | None:
+    """Keep title and full-text results available when embeddings are not configured."""
+    if not get_settings().openai_api_key:
+        return None
+    return get_embedding_provider()
+
+
 def get_transcription_provider() -> TranscriptionProvider:
     api_key = get_settings().openai_api_key
     if not api_key:

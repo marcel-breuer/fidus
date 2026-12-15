@@ -1038,6 +1038,61 @@
         "title": "FolderCreate",
         "type": "object"
       },
+      "GlobalSearchOut": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/GlobalSearchResult"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "GlobalSearchOut",
+        "type": "object"
+      },
+      "GlobalSearchResult": {
+        "properties": {
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "file",
+              "knowledge",
+              "conversation",
+              "task"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "snippet",
+          "href"
+        ],
+        "title": "GlobalSearchResult",
+        "type": "object"
+      },
       "GrantOut": {
         "properties": {
           "client_name": {
@@ -7304,6 +7359,55 @@
         "summary": "Post Run Now",
         "tags": [
           "routines"
+        ]
+      }
+    },
+    "/api/v1/search/global": {
+      "get": {
+        "operationId": "get_global_search_api_v1_search_global_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 2000,
+              "minLength": 3,
+              "title": "Q",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalSearchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Get Global Search",
+        "tags": [
+          "search"
         ]
       }
     },

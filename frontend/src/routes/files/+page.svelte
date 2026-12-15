@@ -52,6 +52,8 @@
 	let pendingDiscard = $state(false);
 	let editorDirty = $derived(editorContent !== editorOriginal);
 	let uploadCounter = 0;
+	let openedSearchNode = '';
+	let uploadRequestHandled = false;
 	let folderId = $derived(page.url.searchParams.get('folder'));
 	let breadcrumbs = $derived(buildBreadcrumbs(folderId, knownFolders, t('files.root')));
 	let searchGroups = $derived(groupCitations(searchResults));
@@ -102,6 +104,15 @@
 					document.getElementById(targetHash.slice(1))?.scrollIntoView({ block: 'center' });
 				}
 			}
+			const fileTarget = targetHash.match(/^#file-([0-9A-HJKMNP-TV-Z]{26})$/);
+			if (fileTarget) {
+				const node = items.find((item) => item.id === fileTarget[1] && item.kind === 'file');
+				if (node) {
+					await tick();
+					if (isTextFile(node)) await openEditor(node);
+				else document.getElementById(targetHash.slice(1))?.scrollIntoView({ block: 'center' });
+				}
+			}
 		} catch (cause) {
 			error = messageFor(cause instanceof Error ? cause.message : '');
 			items = [];
@@ -111,6 +122,18 @@
 	}
 
 	$effect(() => { void refresh(folderId, page.url.hash); });
+
+	$effect(() => {
+		const target = page.url.searchParams.get('node');
+		if (target && target !== openedSearchNode) {
+			openedSearchNode = target;
+			void openSearchNode(target);
+		}
+		if (page.url.searchParams.get('upload') === '1' && !uploadRequestHandled) {
+			uploadRequestHandled = true;
+			void tick().then(() => document.getElementById('file-picker')?.click());
+		}
+	});
 
 	$effect(() => {
 		const pending = items.filter((item) => item.kind === 'file' && (!documentStates[item.id] || documentStates[item.id].status === 'pending'));
@@ -235,6 +258,19 @@
 		} catch (cause) {
 			editorError = messageFor(cause instanceof Error ? cause.message : '');
 		} finally { editorLoading = false; }
+	}
+
+	async function openSearchNode(nodeId: string) {
+		try {
+			const file = await getTextFile(nodeId);
+			editorFile = file;
+			editorVersion = file.version;
+			editorOriginal = file.content;
+			editorContent = file.content;
+			editorError = '';
+		} catch {
+			error = t('files.error');
+		}
 	}
 
 	function requestEditorClose() {
