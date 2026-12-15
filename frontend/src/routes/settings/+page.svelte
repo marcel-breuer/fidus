@@ -18,6 +18,7 @@
 	import { RadioGroup, RadioGroupItem } from '#lib/components/ui/radio-group/index.ts';
 	import { Switch } from '#lib/components/ui/switch/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
+	import AISettingsPanel from '#lib/components/app/AISettingsPanel.svelte';
 
 	const t = getT();
 	let writeMode = $state<WriteMode>('ask');
@@ -121,6 +122,8 @@
 				<Button type="button" variant="outline" disabled={loading || busy} onclick={() => confirmPromptReset = true}>{t('settings.masterPromptReset')}</Button>
 			</div>
 		</section>
+
+		<AISettingsPanel />
 </Card>
 
 <ConfirmDialog
