@@ -60,6 +60,18 @@ export function isShortcutBlockedTarget(target: EventTarget | null): boolean {
 	return isTypingTarget(target) || Boolean((target as Element).closest('[role="dialog"], [data-command-root]'));
 }
 
+export function shouldIgnoreShortcutTarget(target: EventTarget | null, isModifierShortcut: boolean): boolean {
+	return !isModifierShortcut && isShortcutBlockedTarget(target);
+}
+
+export function isKeyboardHelpShortcut(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey'>): boolean {
+	return event.key === '?' && !event.metaKey && !event.ctrlKey && !event.altKey;
+}
+
+export function isChatStopShortcut(event: Pick<KeyboardEvent, 'key' | 'target'>, streaming: boolean): boolean {
+	return streaming && event.key === 'Escape' && !isShortcutBlockedTarget(event.target);
+}
+
 export function isPlainShortcut(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): boolean {
 	return !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 }

@@ -31,7 +31,7 @@
 	import { Input } from '#lib/components/ui/input/index.ts';
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
-	import { handleKeyboardListKeydown, isShortcutBlockedTarget } from '#lib/command/keyboard-shortcuts.ts';
+	import { handleKeyboardListKeydown, isChatStopShortcut } from '#lib/command/keyboard-shortcuts.ts';
 
 	let { conversationId = null }: { conversationId?: string | null } = $props();
 	const t = getT();
@@ -383,7 +383,7 @@
 	function stop() { controller?.abort(); }
 
 	function handleChatShortcut(event: KeyboardEvent) {
-		if (event.key !== 'Escape' || !streaming || isShortcutBlockedTarget(event.target)) return;
+		if (!isChatStopShortcut(event, streaming)) return;
 		event.preventDefault();
 		stop();
 	}

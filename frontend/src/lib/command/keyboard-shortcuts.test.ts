@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { availableKeyboardShortcuts, isPlainShortcut, isShortcutBlockedTarget, isTypingTarget, keyboardListAction, KEYBOARD_SHORTCUTS, platformIsMac, shortcutForPaletteAction, shortcutText } from './keyboard-shortcuts';
+import { availableKeyboardShortcuts, isChatStopShortcut, isKeyboardHelpShortcut, isPlainShortcut, isShortcutBlockedTarget, isTypingTarget, keyboardListAction, KEYBOARD_SHORTCUTS, platformIsMac, shouldIgnoreShortcutTarget, shortcutForPaletteAction, shortcutText } from './keyboard-shortcuts';
 
 describe('keyboard shortcut registry', () => {
 	it('filters module routes according to enabled modules', () => {
@@ -57,6 +57,27 @@ describe('keyboard shortcut registry', () => {
 		expect(isTypingTarget(button)).toBe(false);
 		expect(isShortcutBlockedTarget(button)).toBe(false);
 		expect(isTypingTarget(null)).toBe(false);
+	});
+
+	it('allows the modifier palette shortcut in typing fields and dialogs while blocking plain shortcuts', () => {
+		const blockedTarget = (selector: string) => ({ closest: (query: string) => query === selector ? {} : null }) as unknown as EventTarget;
+		const input = blockedTarget('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]');
+		const dialog = blockedTarget('[role="dialog"], [data-command-root]');
+		expect(shouldIgnoreShortcutTarget(input, true)).toBe(false);
+		expect(shouldIgnoreShortcutTarget(dialog, true)).toBe(false);
+		expect(shouldIgnoreShortcutTarget(input, false)).toBe(true);
+		expect(shouldIgnoreShortcutTarget(dialog, false)).toBe(true);
+	});
+
+	it('recognizes Shift+/ as the help key and blocks Escape chat stop in dialogs', () => {
+		const keyEvent = (overrides: Partial<KeyboardEvent> = {}) => ({ key: '?', metaKey: false, ctrlKey: false, altKey: false, shiftKey: true, target: null, ...overrides });
+		const dialog = { closest: (selector: string) => selector === '[role="dialog"], [data-command-root]' ? {} : null } as unknown as EventTarget;
+		expect(isKeyboardHelpShortcut(keyEvent())).toBe(true);
+		expect(isKeyboardHelpShortcut(keyEvent({ key: '/', shiftKey: true }))).toBe(false);
+		expect(isKeyboardHelpShortcut(keyEvent({ ctrlKey: true }))).toBe(false);
+		expect(isChatStopShortcut({ key: 'Escape', target: dialog }, true)).toBe(false);
+		expect(isChatStopShortcut({ key: 'Escape', target: null }, true)).toBe(true);
+		expect(isChatStopShortcut({ key: 'Escape', target: null }, false)).toBe(false);
 	});
 
 	it('wraps arrow navigation and maps Enter and Delete to list actions', () => {

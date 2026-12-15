@@ -14,7 +14,7 @@
 	import RoutineRunBanner from '#lib/components/app/RoutineRunBanner.svelte';
 	import CommandPalette from '#lib/command/CommandPalette.svelte';
 	import { isCommandPaletteShortcut } from '#lib/command/shortcut.ts';
-	import { availableKeyboardShortcuts, isPlainShortcut, isShortcutBlockedTarget, platformIsMac, shortcutText } from '#lib/command/keyboard-shortcuts.ts';
+	import { availableKeyboardShortcuts, isKeyboardHelpShortcut, isPlainShortcut, platformIsMac, shortcutText, shouldIgnoreShortcutTarget } from '#lib/command/keyboard-shortcuts.ts';
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 
 	let { data, children } = $props();
@@ -52,14 +52,16 @@
 	}
 
 	function handleGlobalShortcut(event: KeyboardEvent) {
-		if (!data.user || isShortcutBlockedTarget(event.target)) return;
-		if (isCommandPaletteShortcut(event, true)) {
+		if (!data.user) return;
+		const paletteShortcut = isCommandPaletteShortcut(event, true);
+		if (shouldIgnoreShortcutTarget(event.target, paletteShortcut)) return;
+		if (paletteShortcut) {
 			event.preventDefault();
 			paletteOpen = !paletteOpen;
 			return;
 		}
 		const helpShortcut = shortcuts.find((item) => item.id === 'help');
-		if (helpShortcut && event.key === helpShortcut.keys[0] && !event.metaKey && !event.ctrlKey && !event.altKey) {
+		if (helpShortcut && isKeyboardHelpShortcut(event)) {
 			event.preventDefault();
 			keyboardHelpOpen = true;
 			return;
