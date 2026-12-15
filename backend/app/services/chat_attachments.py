@@ -22,6 +22,19 @@ ALLOWED_TYPES = {
     "message/rfc822", "application/vnd.ms-outlook",
     "image/png", "image/jpeg", "image/webp"
 }
+_FILES_EXTENSIONS = {
+    "application/pdf": ".pdf",
+    "text/plain": ".txt",
+    "text/markdown": ".md",
+    "text/csv": ".csv",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "message/rfc822": ".eml",
+    "application/vnd.ms-outlook": ".msg",
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+}
 
 
 class AttachmentError(Exception):
@@ -36,6 +49,16 @@ def _filename(value: str) -> str:
     if not name or len(name) > 255:
         raise AttachmentError("INVALID_NAME")
     return name
+
+
+def files_filename(filename: str, mime_type: str) -> str:
+    """Keep the attachment name while making its extension match the validated MIME type."""
+    extension = _FILES_EXTENSIONS.get(mime_type)
+    if extension is None:
+        raise AttachmentError("UNSUPPORTED_TYPE")
+    name = _filename(filename)
+    stem = name.rsplit(".", 1)[0] if "." in name else name
+    return f"{stem}{extension}"
 
 
 def _validate_content(mime_type: str, content: bytes) -> str | None:

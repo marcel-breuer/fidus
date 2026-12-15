@@ -2,11 +2,19 @@ import json
 
 import httpx
 import pytest
+from sqlalchemy import select
 
-from app.ai.fakes import FakeChatProvider
-from app.db.models import MessageAttachment
+from app.ai.fakes import FakeChatProvider, KeywordEmbeddingProvider, SequencedChatProvider
+from app.ai.providers import Completed, TextDelta, ToolCall, Usage
+from app.db.models import AuditLog, Document, MessageAttachment, Node
 from app.db.session import user_session
+from app.worker.tasks import process_index_document
 from tests.helpers import login, register
+
+
+@pytest.fixture
+def chat_provider() -> SequencedChatProvider:
+    return SequencedChatProvider([_round(TextDelta("Done."))])
 
 
 async def _sign_in(client: httpx.AsyncClient, email: str) -> None:
@@ -27,6 +35,37 @@ def _events(body: str) -> dict[str, dict]:
         data = next(line[6:] for line in lines if line.startswith("data: "))
         result[event] = json.loads(data)
     return result
+
+
+def _call(name: str, arguments: dict, call_id: str = "call-1") -> ToolCall:
+    return ToolCall(call_id, name, json.dumps(arguments))
+
+
+def _round(*events: object) -> list[object]:
+    return [*events, Completed(Usage(3, 2))]
+
+
+def _pdf_with_text(text: str) -> bytes:
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+    ]
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(pdf))
+        pdf.extend(f"{number} 0 obj\n".encode() + body + b"\nendobj\n")
+    xref_offset = len(pdf)
+    pdf.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode())
+    for offset in offsets[1:]:
+        pdf.extend(f"{offset:010d} 00000 n \n".encode())
+    pdf.extend(f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF".encode())
+    return bytes(pdf)
 
 
 async def test_text_attachment_is_owner_scoped_and_sent_as_untrusted_context(
@@ -133,3 +172,143 @@ async def test_attachment_upload_rejects_mismatched_or_unsupported_content(
         files={"file": (name, content, "application/octet-stream")},
     )
     assert response.status_code == 415 if name.endswith("gif") else response.status_code == 422
+
+
+async def test_chat_attachment_is_filed_indexed_linked_and_deduplicated(
+    client: httpx.AsyncClient,
+    chat_provider: SequencedChatProvider,
+    memory_storage,
+) -> None:
+    owner_id = (await register(client, "attach-filed@example.com")).json()["id"]
+    await _sign_in(client, "attach-filed@example.com")
+    conversation_id = await _conversation(client)
+    pdf = _pdf_with_text("Carbon budget glacier retreat annual report")
+    chat_provider.rounds = []
+
+    async def file_pdf(filename: str) -> dict[str, dict]:
+        uploaded = await client.post(
+            f"/api/v1/conversations/{conversation_id}/attachments",
+            files={"file": (filename, pdf, "application/pdf")},
+        )
+        assert uploaded.status_code == 201
+        chat_provider.rounds.extend([
+            _round(_call("file_chat_attachments", {
+                "topic": "Climate",
+                "key_points": ["The report tracks carbon budgets and glacier retreat."],
+            })),
+            _round(TextDelta("I filed the report.")),
+        ])
+        response = await client.post(
+            f"/api/v1/conversations/{conversation_id}/messages/stream",
+            json={"content": "Please review the attached report.", "attachment_ids": [uploaded.json()["id"]]},
+        )
+        assert response.status_code == 200
+        return _events(response.text)
+
+    first_events = await file_pdf("climate-report.pdf")
+    notice = first_events["knowledge_filed"]
+    assert notice["topic"] == "Climate"
+    assert notice["page_href"].startswith("/files")
+    assert notice["files"] == [{
+        "filename": "climate-report.pdf",
+        "href": notice["files"][0]["href"],
+    }]
+    assert notice["files"][0]["href"].startswith("/api/v1/files/nodes/")
+    assert (await client.get(notice["files"][0]["href"])).content == pdf
+    page = await client.get(
+        "/api/v1/files/knowledge/pages/content", params={"path": "Climate/Climate.md"}
+    )
+    assert page.status_code == 200
+    assert "carbon budgets and glacier retreat" in page.json()["content"]
+    assert notice["files"][0]["href"] in page.json()["content"]
+
+    await file_pdf("same-content.pdf")
+    async with user_session(owner_id) as session:
+        source_folder = await session.scalar(select(Node).where(
+            Node.user_id == owner_id, Node.name == "Sources", Node.kind == "folder"
+        ))
+        assert source_folder is not None
+        source_files = list((await session.scalars(select(Node).where(
+            Node.user_id == owner_id, Node.parent_id == source_folder.id, Node.kind == "file"
+        ))).all())
+        filings = list((await session.scalars(select(AuditLog).where(
+            AuditLog.user_id == owner_id, AuditLog.action == "knowledge.file_attachment"
+        ).order_by(AuditLog.created_at, AuditLog.id))).all())
+        document = await session.scalar(select(Document).where(
+            Document.user_id == owner_id, Document.node_id == source_files[0].id
+        ))
+    assert [item.name for item in source_files] == ["climate-report.pdf"]
+    assert [item.details["duplicate"] for item in filings] == [False, True]
+    assert all(item.details["conversation_id"] == conversation_id for item in filings)
+    assert document is not None
+    await process_index_document(owner_id, document.id, memory_storage, KeywordEmbeddingProvider())
+
+    later_conversation = await _conversation(client)
+    chat_provider.rounds.extend([
+        _round(_call("search_knowledge", {"query": "carbon budget glacier retreat"})),
+        _round(TextDelta("The report covers the glacier retreat.")),
+    ])
+    search_response = await client.post(
+        f"/api/v1/conversations/{later_conversation}/messages/stream", json={"content": "Find the glacier report."}
+    )
+    assert search_response.status_code == 200
+    citations = _events(search_response.text)["citations"]["items"]
+    assert any(item["type"] == "file" and item["file_name"] == "climate-report.pdf" for item in citations)
+
+
+async def test_chat_attachment_filing_is_confirmation_gated_and_owner_scoped(
+    client: httpx.AsyncClient,
+    chat_provider: SequencedChatProvider,
+) -> None:
+    owner_id = (await register(client, "attach-confirm@example.com")).json()["id"]
+    await _sign_in(client, "attach-confirm@example.com")
+    conversation_id = await _conversation(client)
+    await client.put("/api/v1/agent/settings", json={"knowledge_auto_write": False, "write_mode": "allow"})
+    uploaded = await client.post(
+        f"/api/v1/conversations/{conversation_id}/attachments",
+        files={"file": ("private.txt", b"Private owner-only note", "text/plain")},
+    )
+    chat_provider.rounds = [
+        _round(_call("file_chat_attachments", {
+            "topic": "Private notes", "key_points": ["The note contains owner-only information."],
+        })),
+        _round(TextDelta("I filed the note after approval.")),
+    ]
+    response = await client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/stream",
+        json={"content": "Review the attachment.", "attachment_ids": [uploaded.json()["id"]]},
+    )
+    assert response.status_code == 200
+    events = _events(response.text)
+    action = events["action"]
+    assert action["tool"] == "file_chat_attachments" and action["status"] == "pending"
+    assert "_attachment_ids" not in action["arguments"]
+    assert "knowledge_filed" not in events
+    async with user_session(owner_id) as session:
+        assert await session.scalar(select(Node.id).where(
+            Node.user_id == owner_id, Node.name == "Sources"
+        )) is None
+
+    approved = await client.post(f"/api/v1/agent/actions/{action['id']}/approve")
+    assert approved.status_code == 200 and approved.json()["status"] == "approved"
+    assert "_attachment_ids" not in approved.json()["arguments"]
+    async with user_session(owner_id) as session:
+        entry = await session.scalar(select(AuditLog).where(
+            AuditLog.user_id == owner_id, AuditLog.action == "knowledge.file_attachment"
+        ))
+        assert entry and entry.details["conversation_id"] == conversation_id
+    continued = await client.post(
+        f"/api/v1/conversations/{conversation_id}/actions/{action['id']}/continue"
+    )
+    assert continued.status_code == 200
+    assert _events(continued.text)["knowledge_filed"]["topic"] == "Private notes"
+
+    await _sign_in(client, "attach-confirm-other@example.com")
+    other_conversation = await _conversation(client)
+    assert (await client.get("/api/v1/files/nodes")).json() == []
+    assert (await client.get("/api/v1/knowledge/search", params={"q": "owner-only"})).json()["results"] == []
+    cross_user = await client.post(
+        f"/api/v1/conversations/{other_conversation}/messages/stream",
+        json={"content": "Read this attachment.", "attachment_ids": [uploaded.json()["id"]]},
+    )
+    assert cross_user.status_code == 404

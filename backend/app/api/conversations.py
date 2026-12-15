@@ -158,6 +158,10 @@ async def _chat_events(
                 yield _sse("knowledge_updated", {
                     "path": current.path, "version": current.version, "href": current.href,
                 })
+            elif isinstance(current, chat_service.KnowledgeFiled):
+                yield _sse("knowledge_filed", {
+                    "topic": current.topic, "page_href": current.page_href, "files": current.files,
+                })
             elif isinstance(current, chat_service.ActionProposed):
                 yield _sse("action", {
                     "id": current.id, "tool": current.tool,
@@ -349,9 +353,13 @@ async def continue_after_action(
     knowledge_notice = await agent_actions.knowledge_notice_for_action(
         session, user, conversation_id, action_id, storage
     )
+    filing_notice = await agent_actions.filing_notice_for_action(
+        session, user, conversation_id, action_id
+    )
     events = chat_service.run_chat_turn(
         user, conversation_id, "", provider, embedder=embedder, web_search=web_search,
         storage=storage, decision_notice=notice, knowledge_notice=knowledge_notice,
+        knowledge_filed_notice=filing_notice,
     )
     try:
         initial = await events.__anext__()

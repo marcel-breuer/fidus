@@ -48,9 +48,10 @@ class AgentActionOut(BaseModel):
 
     @classmethod
     def from_model(cls, item: AgentAction) -> "AgentActionOut":
+        public_arguments = {key: value for key, value in item.arguments.items() if not key.startswith("_")}
         return cls(
             id=item.id, conversation_id=item.conversation_id, message_id=item.message_id, tool=item.tool,
-            arguments=item.arguments, status=item.status,  # type: ignore[arg-type]
+            arguments=public_arguments, status=item.status,  # type: ignore[arg-type]
             created_at=item.created_at, decided_at=item.decided_at,
         )
 

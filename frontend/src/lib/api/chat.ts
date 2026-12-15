@@ -69,6 +69,7 @@ export type StreamEvent =
 	| { event: 'delta'; data: { text: string } }
 	| { event: 'tool'; data: { name: string; status: 'running' | 'done' | 'error' | 'awaiting_confirmation' } }
 	| { event: 'knowledge_updated'; data: { path: string; version: number; href: string } }
+	| { event: 'knowledge_filed'; data: { topic: string; page_href: string; files: { filename: string; href: string }[] } }
 	| { event: 'citations'; data: { items: unknown[] } }
 	| { event: 'action'; data: { id: string; tool: string; arguments: Record<string, unknown>; status: string } }
 	| { event: 'done'; data: { message_id: string; title: string } }

@@ -48,6 +48,7 @@ describe('actionSummary', () => {
 		expect(actionSummary({ tool: 'update_knowledge_page', arguments: { path: 'About me.md', content: 'Likes tea' } })).toBe('About me.md: Likes tea');
 		expect(actionSummary({ tool: 'create_task', arguments: { title: 'Buy milk' } })).toBe('Buy milk');
 		expect(actionSummary({ tool: 'complete_task', arguments: { title: 'Dentist' } })).toBe('Dentist');
+		 expect(actionSummary({ tool: 'file_chat_attachments', arguments: { topic: 'Climate' } })).toBe('Climate');
 		expect(actionSummary({ tool: 'create_task', arguments: {} })).toBe('');
 	});
 });
