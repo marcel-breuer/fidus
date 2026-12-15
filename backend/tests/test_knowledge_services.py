@@ -69,6 +69,9 @@ async def test_hybrid_search_keeps_vector_only_keyword_only_and_combined_hits() 
 		async def execute(self, statement, params):
 			return self.results.pop(0)
 
+		async def scalar(self, statement):
+			return None
+
 	user = SimpleNamespace(id="owner")
 	hits = await search_knowledge(Session(), user, "shared phrase", KeywordEmbeddingProvider(64))
 	assert {hit.chunk_id for hit in hits} == {"both", "vector-only", "keyword-only"}

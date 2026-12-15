@@ -132,6 +132,36 @@ async def test_embedding_settings_keep_active_model_until_reindex_finishes(
         assert state.target_model == "text-embedding-3-large"
 
 
+async def test_get_settings_reports_reindex_only_for_embedding_function(
+    client: httpx.AsyncClient,
+) -> None:
+    owner_id = await _login(client, "ai-embedding-progress@example.com")
+    async with user_session(owner_id) as session:
+        session.add(UserEmbeddingIndex(
+            user_id=owner_id,
+            active_provider=AIProvider.OPENAI,
+            active_model=get_model_config().embedding,
+            target_provider=AIProvider.OPENAI,
+            target_model="text-embedding-3-large",
+            status="running",
+            processed_chunks=3,
+            total_chunks=5,
+        ))
+
+    response = await client.get("/api/v1/ai-settings")
+    assert response.status_code == 200
+    functions = response.json()["functions"]
+    assert functions["embedding"]["reindex"] == {
+        "status": "running",
+        "processed_chunks": 3,
+        "total_chunks": 5,
+        "error_code": None,
+    }
+    assert all(
+        row["reindex"] is None for name, row in functions.items() if name != "embedding"
+    )
+
+
 async def test_web_search_switch_is_stored_and_validated(client: httpx.AsyncClient) -> None:
     await _login(client, "ai-settings-web-search@example.com")
     result = await client.put(

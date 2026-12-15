@@ -1,6 +1,8 @@
 import httpx
 import pytest
 
+from app.ai import provider_factory
+from app.ai.config import get_model_config
 from app.db.models import (
     AIFunction,
     AIProvider,
@@ -10,6 +12,7 @@ from app.db.models import (
     UserEmbeddingIndex,
 )
 from app.db.session import user_session
+from app.services import ai_settings
 from app.worker import tasks
 from tests.helpers import PASSWORD, register
 
@@ -135,6 +138,7 @@ async def test_reindex_failure_keeps_previous_vectors_and_is_visible(
     from app.auth import rate_limit
 
     monkeypatch.setattr(tasks, "resolve_provider", resolve)
+    monkeypatch.setattr(provider_factory, "resolve_provider", resolve)
     monkeypatch.setattr(rate_limit, "enforce_user_rate_limit_for", allow_reindex)
 
     await tasks.process_embedding_reindex(owner_id)
@@ -146,3 +150,77 @@ async def test_reindex_failure_keeps_previous_vectors_and_is_visible(
         assert state is not None and state.status == "failed"
         assert state.active_model == "old-model"
         assert state.error_code == "REINDEX_FAILED"
+
+
+async def test_switching_back_to_previous_embedding_model_reindexes(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_id = await _login(client, "embedding-reindex-switch-back@example.com")
+    model_a = get_model_config().embedding
+    model_b = "text-embedding-3-large"
+    chunk_id = await _add_chunk(owner_id, "The vector follows its active model", 1.0)
+    async with user_session(owner_id) as session:
+        session.add(UserEmbeddingIndex(
+            user_id=owner_id,
+            active_provider=AIProvider.OPENAI,
+            active_model=model_a,
+            target_provider=AIProvider.OPENAI,
+            target_model=model_b,
+            status="queued",
+        ))
+
+    class ModelEmbedder:
+        provider = AIProvider.OPENAI
+        uses_server_key = False
+        client = None
+        last_input_tokens = 1
+
+        def __init__(self, model: str) -> None:
+            self.model = model
+
+        async def embed(self, texts: list[str]) -> list[list[float]]:
+            value = 2.0 if self.model == model_b else 1.0
+            return [[value] * 1536 for _ in texts]
+
+    async def resolve(_session, _user, _function, *, embedding_override=None):  # type: ignore[no-untyped-def]
+        assert embedding_override is not None
+        return ModelEmbedder(embedding_override[1])
+
+    async def allow_reindex(_user: User, _scope: str, _store) -> None:  # type: ignore[no-untyped-def]
+        return None
+
+    class CorrectDimensions:
+        async def test(self, _provider, _function, _model, _client) -> int:  # type: ignore[no-untyped-def]
+            return 1536
+
+    from app.auth import rate_limit
+
+    monkeypatch.setattr(tasks, "resolve_provider", resolve)
+    monkeypatch.setattr(rate_limit, "enforce_user_rate_limit_for", allow_reindex)
+    await tasks.process_embedding_reindex(owner_id)
+
+    async with user_session(owner_id) as session:
+        chunk = await session.get(Chunk, chunk_id)
+        state = await session.get(UserEmbeddingIndex, owner_id)
+        assert chunk is not None and chunk.embedding[0] == 2.0
+        assert state is not None and state.active_model == model_b
+        user = await session.get(User, owner_id)
+        assert user is not None
+        await session.refresh(state)
+        await ai_settings.update_embedding_function(
+            session, user, AIProvider.OPENAI, model_a, CorrectDimensions()
+        )
+
+    async with user_session(owner_id) as session:
+        state = await session.get(UserEmbeddingIndex, owner_id)
+        assert state is not None
+        assert (state.status, state.active_model, state.target_model) == ("queued", model_b, model_a)
+
+    await tasks.process_embedding_reindex(owner_id)
+
+    async with user_session(owner_id) as session:
+        chunk = await session.get(Chunk, chunk_id)
+        state = await session.get(UserEmbeddingIndex, owner_id)
+        assert chunk is not None and chunk.embedding[0] == 1.0
+        assert state is not None
+        assert (state.status, state.active_model, state.target_model) == ("completed", model_a, None)

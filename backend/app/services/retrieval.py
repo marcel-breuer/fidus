@@ -8,6 +8,7 @@ from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.config import get_model_config
+from app.ai.provider_factory import close_provider, resolve_provider
 from app.ai.providers import EmbeddingProvider
 from app.db.models import AIFunction, User, UserEmbeddingIndex
 
@@ -34,6 +35,17 @@ def reciprocal_rank_fusion(*ranked: list[dict[str, object]], k: int = 60) -> lis
             chunk_id = str(row["chunk_id"])
             scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (k + rank)
     return sorted(scores.items(), key=lambda item: (-item[1], item[0]))
+
+
+async def _resolve_active_embedder(
+    session: AsyncSession,
+    user: User,
+    embedder: EmbeddingProvider,
+    owns_embedder: bool,
+) -> EmbeddingProvider:
+    if owns_embedder:
+        await close_provider(embedder)
+    return await resolve_provider(session, user, AIFunction.EMBEDDING)
 
 
 async def search_knowledge(
@@ -82,23 +94,17 @@ async def search_knowledge(
     vector_rows: list[dict[str, object]] = []
     keyword_rows: list[dict[str, object]] = []
     for attempt in range(2):
-        state = None
-        if hasattr(session, "scalar"):
-            state = await session.scalar(
-                select(UserEmbeddingIndex).where(UserEmbeddingIndex.user_id == user.id)
-                .execution_options(populate_existing=True)
-            )
+        state = await session.scalar(
+            select(UserEmbeddingIndex).where(UserEmbeddingIndex.user_id == user.id)
+            .execution_options(populate_existing=True)
+        )
         if state is not None and (
             getattr(query_embedder, "provider", None) != state.active_provider
             or getattr(query_embedder, "model", None) != state.active_model
         ):
-            if owns_embedder:
-                from app.ai.provider_factory import close_provider
-
-                await close_provider(query_embedder)
-            from app.ai.provider_factory import resolve_provider
-
-            query_embedder = await resolve_provider(session, user, AIFunction.EMBEDDING)
+            query_embedder = await _resolve_active_embedder(
+                session, user, query_embedder, owns_embedder
+            )
             owns_embedder = True
         vector = (await query_embedder.embed([phrase]))[0]
         vector_rows = [
@@ -107,30 +113,24 @@ async def search_knowledge(
         keyword_rows = [
             dict(row) for row in (await session.execute(keyword_sql, {**params, "query": phrase})).mappings()
         ]
-        latest = None
-        if hasattr(session, "scalar"):
-            latest = await session.scalar(
-                select(UserEmbeddingIndex).where(UserEmbeddingIndex.user_id == user.id)
-                .execution_options(populate_existing=True)
-            )
+        latest = await session.scalar(
+            select(UserEmbeddingIndex).where(UserEmbeddingIndex.user_id == user.id)
+            .execution_options(populate_existing=True)
+        )
         if latest is None or (
             getattr(query_embedder, "provider", None) == latest.active_provider
             and getattr(query_embedder, "model", None) == latest.active_model
         ):
             break
-        if owns_embedder:
-            from app.ai.provider_factory import close_provider
-
-            await close_provider(query_embedder)
         if attempt == 1:
+            if owns_embedder:
+                await close_provider(query_embedder)
             return []
-        from app.ai.provider_factory import resolve_provider
-
-        query_embedder = await resolve_provider(session, user, AIFunction.EMBEDDING)
+        query_embedder = await _resolve_active_embedder(
+            session, user, query_embedder, owns_embedder
+        )
         owns_embedder = True
     if owns_embedder:
-        from app.ai.provider_factory import close_provider
-
         await close_provider(query_embedder)
     merged = reciprocal_rank_fusion(vector_rows, keyword_rows)[:top_k]
     by_id = {str(row["chunk_id"]): row for row in vector_rows + keyword_rows}
