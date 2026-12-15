@@ -14,6 +14,7 @@ class ModelConfig:
     transcription: str
     speech: str
     web_search: bool
+    context_windows: dict[str, int]
     openrouter: "OpenRouterModelDefaults"
     retrieval: "RetrievalConfig"
 
@@ -37,6 +38,21 @@ class OpenRouterModelDefaults:
     speech: str
 
 
+DEFAULT_CONTEXT_WINDOW_TOKENS = 8_192
+HISTORY_CONTEXT_FRACTION = 0.75
+
+
+def get_context_window(model: str | None) -> int:
+    """Return the configured model context window or a conservative fallback."""
+    config = get_model_config()
+    return config.context_windows.get(model or "", DEFAULT_CONTEXT_WINDOW_TOKENS)
+
+
+def get_history_character_budget(model: str | None) -> int:
+    """Reserve one quarter of the model window for prompts, tools and output."""
+    return int(get_context_window(model) * HISTORY_CONTEXT_FRACTION)
+
+
 @lru_cache(maxsize=1)
 def get_model_config() -> ModelConfig:
     path = Path(__file__).with_name("models.toml")
@@ -44,6 +60,7 @@ def get_model_config() -> ModelConfig:
         values = tomllib.load(file)
     return ModelConfig(**{
         **values,
+        "context_windows": values.get("context_windows", {}),
         "openrouter": OpenRouterModelDefaults(**values["openrouter"]),
         "retrieval": RetrievalConfig(**values.get("retrieval", {})),
     })

@@ -2,7 +2,7 @@ import json
 from collections.abc import AsyncIterator
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -197,6 +197,7 @@ async def stream_message(
     conversation_id: str,
     body: ChatMessageCreate,
     request: Request,
+    background_tasks: BackgroundTasks,
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
     provider: ChatProvider = Depends(get_chat_provider),
@@ -230,6 +231,7 @@ async def stream_message(
     except ProviderUnavailable as exc:
         await events.aclose()
         raise HTTPException(status_code=503, detail=exc.code) from exc
+    background_tasks.add_task(chat_service.update_conversation_summary, user.id, conversation_id)
     return StreamingResponse(
         _chat_events(initial, events),
         media_type="text/event-stream",
@@ -355,6 +357,7 @@ async def continue_after_action(
     conversation_id: str,
     action_id: str,
     request: Request,
+    background_tasks: BackgroundTasks,
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
     provider: ChatProvider = Depends(get_chat_provider),
@@ -398,6 +401,7 @@ async def continue_after_action(
     except ProviderUnavailable as exc:
         await events.aclose()
         raise HTTPException(status_code=503, detail=exc.code) from exc
+    background_tasks.add_task(chat_service.update_conversation_summary, user.id, conversation_id)
     return StreamingResponse(
         _chat_events(initial, events), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

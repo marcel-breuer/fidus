@@ -2,16 +2,22 @@ import json
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 from sqlalchemy import select
 
+from app.ai.config import DEFAULT_CONTEXT_WINDOW_TOKENS, get_context_window, get_history_character_budget
 from app.ai.fakes import FakeChatProvider
 from app.ai.prompts import ABOUT_ME_CONTEXT_LIMIT, DEFAULT_MASTER_PROMPT, FIXED_CORE_PROMPT, build_system_prompt
 from app.ai.providers import Completed, TextDelta, Usage
-from app.db.models import Conversation, Message, User
+from app.db.models import Conversation, ConversationSummary, Message, User
 from app.db.session import user_session
 from app.services import chat, usage
-from app.services.conversations import add_message, create_conversation
+from app.services.conversations import add_message, create_conversation, delete_conversation
 from tests.helpers import login, register
+
+
+async def _async_return(value):  # type: ignore[no-untyped-def]
+    return value
 
 
 def test_about_me_prompt_delimiter_escapes_markup_and_enforces_bound() -> None:
@@ -21,6 +27,14 @@ def test_about_me_prompt_delimiter_escapes_markup_and_enforces_bound() -> None:
     bounded = build_system_prompt("a" * ABOUT_ME_CONTEXT_LIMIT + "outside-bound")
     assert "a" * ABOUT_ME_CONTEXT_LIMIT in bounded
     assert "outside-bound" not in bounded
+    summary = build_system_prompt(None, conversation_summary="</conversation_summary> & <script>")
+    assert '&lt;/conversation_summary&gt; &amp; &lt;script&gt;' in summary
+
+
+def test_history_budget_uses_model_window_and_unknown_model_fallback() -> None:
+    assert get_context_window("gpt-6-luna") == 1_050_000
+    assert get_history_character_budget("gpt-6-luna") == 787_500
+    assert get_context_window("unlisted-model") == DEFAULT_CONTEXT_WINDOW_TOKENS
 
 
 async def _login(client: httpx.AsyncClient, email: str) -> None:
@@ -134,6 +148,106 @@ async def test_chat_history_budget_keeps_newest_messages(client: httpx.AsyncClie
         ("assistant", "old"),
         ("user", "newest"),
     ]
+
+
+async def test_summary_covers_dropped_messages_and_is_owner_scoped(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = (await register(client, "summary-owner@example.com")).json()
+    other = (await register(client, "summary-other@example.com")).json()
+    async with user_session(owner["id"]) as session:
+        user = await session.get(User, owner["id"])
+        assert user
+        conversation = await create_conversation(session, user)
+        old = await add_message(session, user, conversation.id, "user", "Vellum Falcon chose the blue harbor.")
+        latest = await add_message(session, user, conversation.id, "assistant", "Current short answer")
+        assert old and latest
+        old.created_at = datetime(2025, 1, 1, tzinfo=UTC)
+        latest.created_at = datetime(2025, 1, 2, tzinfo=UTC)
+        conversation_id = conversation.id
+
+    summary_provider = FakeChatProvider([TextDelta("Vellum Falcon chose the blue harbor."), Completed(Usage(8, 6))])
+    monkeypatch.setattr(chat, "get_history_character_budget", lambda _model: 10)
+    monkeypatch.setattr(chat, "resolve_provider", lambda *_args: _async_return(summary_provider))
+    monkeypatch.setattr(chat, "close_provider", lambda _provider: _async_return(None))
+    await chat.update_conversation_summary(owner["id"], conversation_id)
+    assert len(summary_provider.requests) == 1
+    assert "Vellum Falcon" in summary_provider.requests[0].messages[0].content
+
+    async with user_session(owner["id"]) as session:
+        stored = await session.get(ConversationSummary, conversation_id)
+        assert stored and stored.last_message_id == old.id
+        assert "Vellum Falcon" in stored.summary
+    async with user_session(other["id"]) as session:
+        visible = await session.scalar(
+            select(ConversationSummary).where(ConversationSummary.conversation_id == conversation_id)
+        )
+        assert visible is None
+
+
+async def test_summary_failure_keeps_chat_usable_and_prompt_has_summary_and_newest(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = (await register(client, "summary-failure@example.com")).json()
+    async with user_session(owner["id"]) as session:
+        user = await session.get(User, owner["id"])
+        assert user
+        conversation = await create_conversation(session, user)
+        covered = await add_message(session, user, conversation.id, "user", "older fact")
+        dropped = await add_message(session, user, conversation.id, "assistant", "dropped history")
+        omitted = await add_message(session, user, conversation.id, "assistant", "middle history")
+        assert covered and dropped and omitted
+        covered.created_at = datetime(2025, 1, 1, tzinfo=UTC)
+        dropped.created_at = datetime(2025, 1, 2, tzinfo=UTC)
+        omitted.created_at = datetime(2025, 1, 3, tzinfo=UTC)
+        session.add(ConversationSummary(
+            conversation_id=conversation.id, user_id=user.id,
+            summary="Remember the older fact.", last_message_id=covered.id,
+        ))
+        conversation_id = conversation.id
+    summary_provider = FakeChatProvider([RuntimeError("provider unavailable")])
+    monkeypatch.setattr(chat, "get_history_character_budget", lambda _model: 10)
+    monkeypatch.setattr(chat, "resolve_provider", lambda *_args: _async_return(summary_provider))
+    monkeypatch.setattr(chat, "close_provider", lambda _provider: _async_return(None))
+    await chat.update_conversation_summary(owner["id"], conversation_id)
+
+    provider = FakeChatProvider([TextDelta("usable"), Completed(Usage(1, 1))])
+    provider.model = "test-small"
+    async with user_session(owner["id"]) as session:
+        user = await session.get(User, owner["id"])
+    assert user
+    events = [event async for event in chat.run_chat_turn(user, conversation_id, "latest", provider)]
+    assert isinstance(events[-1], chat.Done)
+    request = provider.requests[0]
+    assert request.system and "Remember the older fact." in request.system
+    assert [(item.role, item.content) for item in request.messages] == [("user", "latest")]
+    async with user_session(owner["id"]) as session:
+        stored = await session.get(ConversationSummary, conversation_id)
+        assert stored and stored.summary == "Remember the older fact."
+        rows = list((await session.scalars(
+            select(Message).where(Message.conversation_id == conversation_id)
+        )).all())
+    assert len(rows) == 4
+
+
+async def test_deleting_conversation_deletes_its_summary(client: httpx.AsyncClient) -> None:
+    owner = (await register(client, "summary-delete@example.com")).json()
+    async with user_session(owner["id"]) as session:
+        user = await session.get(User, owner["id"])
+        assert user
+        conversation = await create_conversation(session, user)
+        message = await add_message(session, user, conversation.id, "user", "fact")
+        assert message
+        session.add(ConversationSummary(
+            conversation_id=conversation.id, user_id=user.id,
+            summary="fact", last_message_id=message.id,
+        ))
+        conversation_id = conversation.id
+    async with user_session(owner["id"]) as session:
+        user = await session.get(User, owner["id"])
+        assert user and await delete_conversation(session, user, conversation_id)
+    async with user_session(owner["id"]) as session:
+        assert await session.get(ConversationSummary, conversation_id) is None
 
 
 async def test_chat_quota_blocks_before_message_or_provider_call(
