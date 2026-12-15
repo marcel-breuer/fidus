@@ -294,7 +294,9 @@ async def test_summary_failure_keeps_chat_usable_and_prompt_has_summary_and_newe
         rows = list((await session.scalars(
             select(Message).where(Message.conversation_id == conversation_id)
         )).all())
-    assert len(rows) == 4
+    assert {row.content for row in rows} == {
+        "older fact", "dropped history", "middle history", "latest", "usable",
+    }
 
 
 async def test_deleting_conversation_deletes_its_summary(client: httpx.AsyncClient) -> None:
