@@ -198,10 +198,12 @@ async def run_chat_turn(
         )).all())
         enabled_modules = await module_settings.enabled_module_keys(session)
         about_me = None
+        knowledge_index = None
         if "files" in enabled_modules and storage is not None:
             about_me = await knowledge.about_me_context(
                 session, storage, user, conversation_id=conversation_id
             )
+            knowledge_index = await knowledge.topic_index_context(session, storage, user)
         write_mode = await agent_settings.get_write_mode(session, user)
         knowledge_auto_write = await agent_settings.get_knowledge_auto_write(session, user)
         master_prompt = await agent_settings.get_master_prompt(session, user)
@@ -212,7 +214,7 @@ async def run_chat_turn(
             has_storage=storage is not None,
             has_attachments=bool(attachment_ids and stored is not None),
         )
-    system = build_system_prompt(about_me, master_prompt)
+    system = build_system_prompt(about_me, master_prompt, knowledge_index)
     history = build_history(rows)
     if decision_notice:
         history.append(ChatMessage(role="system", content=f"<action_outcome>{decision_notice}</action_outcome>"))

@@ -1,8 +1,10 @@
 """Owner-scoped Markdown pages stored in the versioned Files tree."""
 
 import hashlib
+import html
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from urllib.parse import quote
 
 from sqlalchemy import select
@@ -15,6 +17,7 @@ from app.storage.base import Storage, StorageTooLarge
 ROOT_NAME = "Knowledge"
 ABOUT_ME_PATH = "About me.md"
 ABOUT_ME_LIMIT = 5_000
+TOPIC_INDEX_LIMIT = 2_000
 MAX_PAGE_CHARACTERS = 20_000
 MAX_TURN_WRITE_CHARACTERS = 10_000
 _HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$", re.MULTILINE)
@@ -489,3 +492,50 @@ async def about_me_context(
     root = await _root(session, user)
     page = await _create_about_me(session, storage, user, root, conversation_id)
     return page.content[:ABOUT_ME_LIMIT]
+
+
+async def topic_index_context(session: AsyncSession, storage: Storage, user: User) -> str | None:
+    """Return a bounded summary of this user's topic pages for the chat prompt."""
+    entries: list[tuple[datetime, int, str]] = []
+    for listed_page in await list_pages(session, storage, user):
+        path = str(listed_page["path"])
+        if "/" not in path:
+            continue
+        topic = path.split("/", 1)[0]
+        page = await read_page(session, storage, user, path)
+        if page is None:
+            continue
+        lines = [line.strip() for line in page.content.splitlines() if line.strip()]
+        if lines and re.fullmatch(r"#{1,6}[ \t]+" + re.escape(topic) + r"[ \t]*#*", lines[0]):
+            lines.pop(0)
+        summary = lines[0] if lines else ""
+        entries.append((page.node.created_at, len(page.content), f"- {topic}: {summary}".rstrip()))
+
+    if not entries:
+        return None
+
+    # Keep newer, larger topics first so older and smaller entries are the first omitted.
+    entries.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+    selected = [entry[2] for entry in entries]
+    omitted = False
+    hint = "More topics are available; use list_knowledge_pages to see them."
+    while True:
+        body = "\n".join(selected + ([hint] if omitted else []))
+        if len(html.escape(body, quote=False)) <= TOPIC_INDEX_LIMIT:
+            return body
+        if len(selected) > 1:
+            selected.pop()
+            omitted = True
+            continue
+        if selected:
+            suffix = "…"
+            budget = TOPIC_INDEX_LIMIT - len(html.escape(hint, quote=False)) - len(suffix) - 1
+            clipped = ""
+            for character in selected[0]:
+                if len(html.escape(clipped + character, quote=False)) > budget:
+                    break
+                clipped += character
+            selected[0] = clipped + suffix
+            omitted = True
+            continue
+        return hint[:TOPIC_INDEX_LIMIT]
