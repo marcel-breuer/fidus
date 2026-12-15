@@ -26,6 +26,7 @@
 	import { Label } from '#lib/components/ui/label/index.ts';
 	import { Textarea } from '#lib/components/ui/textarea/index.ts';
 	import * as Select from '#lib/components/ui/select/index.ts';
+	import { handleKeyboardListKeydown } from '#lib/command/keyboard-shortcuts.ts';
 
 	const t = getT();
 	const weekdays = [0, 1, 2, 3, 4, 5, 6] as const;
@@ -197,6 +198,13 @@
 	function toggleHistory(id: string) {
 		expandedHistory = { ...expandedHistory, [id]: !expandedHistory[id] };
 	}
+
+	function handleRoutineListKeydown(event: KeyboardEvent) {
+		handleKeyboardListKeydown(event, (row) => {
+			const routine = items.find((item) => item.id === row.dataset.keyboardId);
+			if (routine) deleteTarget = routine;
+		});
+	}
 </script>
 
 <svelte:head><title>{t('routines.title')} · {t('app.name')}</title></svelte:head>
@@ -227,7 +235,7 @@
 			<div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
 				<div class="grid gap-1.5">
 					<Label for="routine-name" class="font-semibold">{t('routines.name')}</Label>
-					<Input id="routine-name" bind:value={name} maxlength={120} required />
+					<Input id="routine-name" title={t('keyboard.shortcutHint', { keys: 'N' })} bind:value={name} maxlength={120} required />
 				</div>
 				<div class="grid gap-1.5">
 					<Label for="routine-schedule" class="font-semibold">{t('routines.schedule')}</Label>
@@ -291,7 +299,7 @@
 		{#if loading}<p role="status" class="m-0">{t('routines.loading')}</p>
 		{:else if items.length === 0}<p class="m-0 text-muted-foreground">{t('routines.empty')}</p>
 		{:else}
-			<ul class="m-0 grid list-none gap-3 p-0">
+			<ul data-keyboard-list class="m-0 grid list-none gap-3 p-0">
 				{#each items as item (item.id)}
 					<li class="glass-inset grid gap-3 rounded-xl p-4">
 						<div class="flex flex-wrap items-start justify-between gap-3">
@@ -304,7 +312,7 @@
 							<div class="flex flex-wrap gap-2">
 								<Button type="button" variant="outline" disabled={busyId === item.id} onclick={() => runNow(item)}>{t('routines.runNow')}</Button>
 								<Button type="button" variant="outline" disabled={busyId === item.id} onclick={() => toggle(item)}>{item.enabled ? t('routines.pause') : t('routines.resume')}</Button>
-								<Button type="button" variant="outline" onclick={() => beginEdit(item)}>{t('routines.edit')}</Button>
+								<Button data-keyboard-item data-keyboard-id={item.id} data-keyboard-open onkeydown={handleRoutineListKeydown} type="button" variant="outline" onclick={() => beginEdit(item)}>{t('routines.edit')}</Button>
 								<Button type="button" variant="destructive" onclick={() => deleteTarget = item}>{t('routines.delete')}</Button>
 							</div>
 						</div>

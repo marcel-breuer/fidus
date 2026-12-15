@@ -23,6 +23,7 @@
 	import * as Dialog from '#lib/components/ui/dialog/index.ts';
 	import * as Table from '#lib/components/ui/table/index.ts';
 	import { renderMarkdown } from '#lib/markdown.ts';
+	import { handleKeyboardListKeydown } from '#lib/command/keyboard-shortcuts.ts';
 
 	const t = getT();
 	let items = $state<FileNode[]>([]);
@@ -333,6 +334,13 @@
 		}
 	}
 
+	function handleFileListKeydown(event: KeyboardEvent) {
+		handleKeyboardListKeydown(event, (row) => {
+			const file = items.find((item) => item.id === row.dataset.keyboardId);
+			if (file) pendingDelete = file;
+		});
+	}
+
 	function handleBeforeUnload(event: BeforeUnloadEvent) {
 		if (!editorDirty) return;
 		event.preventDefault();
@@ -357,19 +365,19 @@
 			<div class="grid gap-1.5"><Label for="folder-name" class="font-semibold">{t('files.folderName')}</Label><Input id="folder-name" bind:value={folderName} maxlength={255} required /></div>
 			<Button type="submit" disabled={busy || !folderName.trim()}>{t('files.createFolder')}</Button>
 		</form>
-		<div class="grid min-w-0 gap-1.5"><Label for="file-picker" class="font-semibold">{t('files.chooseFiles')}</Label><Input id="file-picker" type="file" multiple accept=".txt,.md,.markdown,.pdf,.docx,.xlsx,.csv,.pptx,.eml,.msg" onchange={selectFiles} class="h-auto max-w-full py-2" /></div>
+		<div class="grid min-w-0 gap-1.5"><Label for="file-picker" class="font-semibold">{t('files.chooseFiles')}</Label><Input id="file-picker" type="file" title={t('keyboard.shortcutHint', { keys: 'N' })} multiple accept=".txt,.md,.markdown,.pdf,.docx,.xlsx,.csv,.pptx,.eml,.msg" onchange={selectFiles} class="h-auto max-w-full py-2" /></div>
 	</div>
 	{#if error}<Alert variant="destructive"><AlertDescription class="text-foreground">{error}</AlertDescription></Alert>{/if}
 	<section class="grid gap-3 border-t border-(--glass-rim) pt-4" aria-labelledby="knowledge-heading">
 		<h2 id="knowledge-heading" class="m-0 text-lg">{t('files.searchTitle')}</h2>
-		<div class="grid gap-1.5"><Label for="knowledge-search" class="font-semibold">{t('files.searchLabel')}</Label><Input id="knowledge-search" placeholder={t('files.searchPlaceholder')} bind:value={searchQuery} oninput={() => debouncedSearch(searchQuery)} /></div>
+		<div class="grid gap-1.5"><Label for="knowledge-search" class="font-semibold">{t('files.searchLabel')}</Label><Input id="knowledge-search" title={t('keyboard.shortcutHint', { keys: '/' })} placeholder={t('files.searchPlaceholder')} bind:value={searchQuery} oninput={() => debouncedSearch(searchQuery)} /></div>
 		{#if searchLoading}<p role="status" class="m-0">{t('files.searching')}</p>
 		{:else if searchError}<p role="alert" class="m-0">{t('files.searchError')}</p>
 		{:else if searchQuery.trim() && searchResults.length === 0}<p class="m-0 text-muted-foreground">{t('files.searchEmpty')}</p>
 		{:else if searchGroups.length}
-			<ul class="m-0 grid list-none gap-3 p-0">
+			<ul data-keyboard-list class="m-0 grid list-none gap-3 p-0">
 				{#each searchGroups as group (group.nodeId)}
-					<li class="glass-inset rounded-xl p-3"><a class="font-semibold text-primary underline" href={group.memoId ? '/audio' : group.folderId ? `/files?folder=${encodeURIComponent(group.folderId)}` : '/files'}>{group.fileName}</a>
+					<li class="glass-inset rounded-xl p-3"><a data-keyboard-item data-keyboard-open onkeydown={(event) => handleKeyboardListKeydown(event)} class="font-semibold text-primary underline" href={group.memoId ? '/audio' : group.folderId ? `/files?folder=${encodeURIComponent(group.folderId)}` : '/files'}>{group.fileName}</a>
 						<ol class="grid gap-2 pl-6">{#each group.citations as citation (citation.chunk_id)}<li><span>{citation.version === null ? t('audio.memoSource') : t('files.resultPosition', { position: citation.position + 1, version: citation.version })}</span><p class="my-1 text-muted-foreground [overflow-wrap:anywhere]">{citation.snippet}</p></li>{/each}</ol>
 					</li>
 				{/each}
@@ -399,16 +407,16 @@
 					<Table.Head class="hidden sm:table-cell">{t('files.modified')}</Table.Head>
 				</Table.Row>
 			</Table.Header>
-			<Table.Body>
+			<Table.Body data-keyboard-list>
 				{#each items as item (item.id)}
 					<Table.Row id={`file-${item.id}`}>
 						<Table.Cell class="min-w-48 whitespace-normal align-top [overflow-wrap:anywhere]">
 							{#if editingId === item.id}
 								<div class="flex flex-wrap items-end gap-2.5"><div class="grid gap-1.5"><Label for={`rename-${item.id}`} class="font-semibold">{t('files.rename')}</Label><Input id={`rename-${item.id}`} bind:value={editName} maxlength={255} /></div><Button type="button" onclick={() => saveRename(item)}>{t('files.save')}</Button><Button type="button" variant="outline" onclick={() => editingId = null}>{t('files.cancel')}</Button></div>
 							{:else if item.kind === 'folder'}
-								<Button type="button" variant="link" class="h-auto min-h-11 whitespace-normal px-0 text-left font-semibold text-foreground" onclick={() => navigate(item.id)}>{item.name}</Button>
+								<Button data-keyboard-item data-keyboard-id={item.id} data-keyboard-open onkeydown={handleFileListKeydown} type="button" variant="link" class="h-auto min-h-11 whitespace-normal px-0 text-left font-semibold text-foreground" onclick={() => navigate(item.id)}>{item.name}</Button>
 							{:else}
-								<a class="inline-flex min-h-11 items-center font-semibold text-foreground" href={`/api/v1/files/nodes/${encodeURIComponent(item.id)}/download`}>{item.name}</a>
+								<a data-keyboard-item data-keyboard-id={item.id} data-keyboard-open onkeydown={handleFileListKeydown} class="inline-flex min-h-11 items-center font-semibold text-foreground" href={`/api/v1/files/nodes/${encodeURIComponent(item.id)}/download`}>{item.name}</a>
 							{/if}
 							<dl class="m-0 flex flex-wrap gap-x-4 text-sm text-muted-foreground sm:hidden"><div class="flex gap-1"><dt class="font-semibold">{t('files.size')}</dt><dd class="m-0">{item.size_bytes === null ? t('files.notAvailable') : formatFileSize(item.size_bytes, page.data.locale)}</dd></div><div class="flex gap-1"><dt class="font-semibold">{t('files.modified')}</dt><dd class="m-0">{formatDate(page.data.locale, new Date(item.updated_at))}</dd></div></dl>
 							<div class="mt-1 flex flex-wrap items-center gap-2.5">
