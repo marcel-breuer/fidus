@@ -303,6 +303,15 @@
 			}
 			conversations = conversations.map((item) => item.id === activeId
 				? { ...item, title: event.data.title, updated_at: new Date().toISOString() } : item);
+		} else if (event.event === 'error') {
+			failed = true;
+			failedMessage = event.data.code === 'USER_KEY_REQUIRED'
+				? t('chat.userKeyRequired')
+				: event.data.code === 'AI_PROVIDER_NOT_AVAILABLE'
+				? t('chat.providerUnavailable')
+				: event.data.code === 'AI_CAPABILITY_NOT_AVAILABLE'
+					? t('chat.capabilityUnavailable')
+					: t('chat.error');
 		} else {
 			failed = true;
 		}
@@ -351,6 +360,9 @@
 			if (!(error instanceof DOMException && error.name === 'AbortError')) {
 				failed = true;
 			if (error instanceof ChatRequestError && error.code === 'QUOTA_EXCEEDED') failedMessage = t('common.quotaExceeded');
+			else if (error instanceof ChatRequestError && error.code === 'USER_KEY_REQUIRED') failedMessage = t('chat.userKeyRequired');
+			else if (error instanceof ChatRequestError && error.code === 'AI_PROVIDER_NOT_AVAILABLE') failedMessage = t('chat.providerUnavailable');
+			else if (error instanceof ChatRequestError && error.code === 'AI_CAPABILITY_NOT_AVAILABLE') failedMessage = t('chat.capabilityUnavailable');
 			else if (error instanceof Error && error.message.includes('429')) failedMessage = t('common.rateLimited');
 			}
 		} finally {

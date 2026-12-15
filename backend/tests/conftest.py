@@ -40,6 +40,7 @@ from app.ai.deps import (  # noqa: E402
     get_chat_provider,
     get_embedding_provider,
     get_optional_embedding_provider,
+    get_optional_vision_provider,
     get_speech_provider,
     get_transcription_provider,
     get_web_search_provider,
@@ -63,10 +64,10 @@ from app.storage.memory import MemoryStorage  # noqa: E402
 
 class FakeConnectionTester:
     def __init__(self) -> None:
-        self.calls: list[tuple[str, str, str, str]] = []
+        self.calls: list[tuple[str, str, str]] = []
 
-    async def test(self, provider, function, model, api_key) -> None:  # type: ignore[no-untyped-def]
-        self.calls.append((provider.value, function.value, model, api_key))
+    async def test(self, provider, function, model, client) -> None:  # type: ignore[no-untyped-def]
+        self.calls.append((provider.value, function.value, model))
 
 
 class FakeClock:
@@ -210,6 +211,7 @@ async def client(
     app = create_app()
     app.dependency_overrides[get_redis] = lambda: rate_limit_store  # type: ignore[assignment]
     app.dependency_overrides[get_chat_provider] = lambda: chat_provider
+    app.dependency_overrides[get_optional_vision_provider] = lambda: chat_provider
     app.dependency_overrides[get_embedding_provider] = lambda: KeywordEmbeddingProvider()
     app.dependency_overrides[get_optional_embedding_provider] = lambda: KeywordEmbeddingProvider()
     app.dependency_overrides[get_web_search_provider] = lambda: web_search

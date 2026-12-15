@@ -2,12 +2,21 @@ from collections.abc import AsyncIterator
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 
-from app.ai import deps
+from app.ai import provider_factory
 from app.ai.fakes import FakeChatProvider
-from app.ai.openai_provider import OpenAIChatProvider, OpenAIEmbeddingProvider
-from app.ai.providers import ChatMessage, ChatRequest, Completed, TextDelta, ToolCall, Usage
+from app.ai.openai_provider import OpenAIChatProvider, OpenAIEmbeddingProvider, OpenRouterChatProvider
+from app.ai.providers import (
+    ChatMessage,
+    ChatRequest,
+    Completed,
+    ProviderCapabilityError,
+    ProviderUnavailable,
+    TextDelta,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
 
 
 async def _collect(provider, request) -> list[object]:
@@ -99,6 +108,102 @@ async def test_openai_provider_maps_image_inputs() -> None:
     }]
 
 
+async def test_openrouter_chat_completions_map_stream_tools_and_images() -> None:
+    tool_delta = SimpleNamespace(
+        index=0, id="call-1", function=SimpleNamespace(name="lookup", arguments='{"q":')
+    )
+    tool_delta_finish = SimpleNamespace(
+        index=0, id=None, function=SimpleNamespace(name=None, arguments='"x"}')
+    )
+
+    class Stream:
+        def __aiter__(self) -> AsyncIterator[SimpleNamespace]:
+            async def iterate():
+                yield SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content="Hello", tool_calls=[]))],
+                    usage=None,
+                )
+                yield SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content=None, tool_calls=[tool_delta]))],
+                    usage=None,
+                )
+                yield SimpleNamespace(
+                    choices=[SimpleNamespace(delta=SimpleNamespace(content=None, tool_calls=[tool_delta_finish]))],
+                    usage=None,
+                )
+                yield SimpleNamespace(
+                    choices=[], usage=SimpleNamespace(prompt_tokens=4, completion_tokens=3)
+                )
+            return iterate()
+
+    class Completions:
+        calls: list[dict[str, object]] = []
+
+        async def create(self, **kwargs):
+            self.calls.append(kwargs)
+            return Stream()
+
+    class Client:
+        def __init__(self) -> None:
+            self.chat = SimpleNamespace(completions=Completions())
+
+    client = Client()
+    provider = OpenRouterChatProvider(client, "vendor/model")
+    image = "data:image/png;base64,aGVsbG8="
+    request = ChatRequest(
+        system="system",
+        messages=[
+            ChatMessage("user", "Describe", image_data_urls=[image]),
+            ChatMessage("assistant", "", tool_call=ToolCall("prior", "lookup", '{"q":"old"}')),
+            ChatMessage("tool", "result", tool_call_id="prior"),
+        ],
+        tools=[ToolSpec("lookup", "Find a result", {"type": "object"})],
+    )
+
+    assert await _collect(provider, request) == [
+        TextDelta("Hello"),
+        ToolCall("call-1", "lookup", '{"q":"x"}'),
+        Completed(Usage(4, 3)),
+    ]
+    call = client.chat.completions.calls[0]
+    assert call["model"] == "vendor/model" and call["stream"] is True
+    assert call["stream_options"] == {"include_usage": True}
+    assert call["tools"] == [{
+        "type": "function",
+        "function": {"name": "lookup", "description": "Find a result", "parameters": {"type": "object"}},
+    }]
+    assert call["messages"] == [
+        {"role": "system", "content": "system"},
+        {"role": "user", "content": [
+            {"type": "text", "text": "Describe"},
+            {"type": "image_url", "image_url": {"url": image}},
+        ]},
+        {"role": "assistant", "content": None, "tool_calls": [{
+            "id": "prior", "type": "function",
+            "function": {"name": "lookup", "arguments": '{"q":"old"}'},
+        }]},
+        {"role": "tool", "tool_call_id": "prior", "content": "result"},
+    ]
+
+
+async def test_openrouter_chat_maps_unsupported_tools_to_typed_capability_error() -> None:
+    class Unsupported(Exception):
+        status_code = 400
+
+    class Completions:
+        async def create(self, **kwargs):
+            raise Unsupported()
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
+    request = ChatRequest(
+        system=None,
+        messages=[ChatMessage("user", "Find this")],
+        tools=[ToolSpec("lookup", "Find", {"type": "object"})],
+    )
+    with pytest.raises(ProviderCapabilityError):
+        await _collect(OpenRouterChatProvider(client, "vendor/model"), request)
+
+
 async def test_openai_embeddings_batch_at_64_and_preserve_order() -> None:
     class Embeddings:
         calls: list[dict[str, object]] = []
@@ -122,17 +227,16 @@ async def test_openai_embeddings_batch_at_64_and_preserve_order() -> None:
     assert client.embeddings.calls[0]["dimensions"] == 1536
 
 
-def test_embedding_provider_requires_configured_key(monkeypatch) -> None:
-    monkeypatch.setattr(deps, "get_settings", lambda: SimpleNamespace(openai_api_key=""))
-    with pytest.raises(HTTPException) as error:
-        deps.get_embedding_provider()
-    assert error.value.status_code == 503
-    assert error.value.detail == "AI_NOT_CONFIGURED"
+async def test_provider_factory_returns_typed_unavailable_without_a_key(monkeypatch) -> None:
+    class Session:
+        async def scalar(self, statement):
+            return None
 
+        async def get(self, model, key):
+            return None
 
-def test_chat_provider_requires_configured_key(monkeypatch) -> None:
-    monkeypatch.setattr(deps, "get_settings", lambda: SimpleNamespace(openai_api_key=""))
-    with pytest.raises(HTTPException) as error:
-        deps.get_chat_provider()
-    assert error.value.status_code == 503
-    assert error.value.detail == "AI_NOT_CONFIGURED"
+    from app.db.models import AIFunction
+
+    monkeypatch.setattr(provider_factory, "get_settings", lambda: SimpleNamespace(openai_api_key=""))
+    with pytest.raises(ProviderUnavailable):
+        await provider_factory.resolve_provider(Session(), SimpleNamespace(id="owner"), AIFunction.CHAT)

@@ -6,8 +6,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.deps import get_speech_provider
-from app.ai.providers import SpeechProvider
+from app.ai.deps import get_speech_provider, get_transcription_provider
+from app.ai.providers import SpeechProvider, TranscriptionProvider
 from app.api.deps import get_user_scoped_session
 from app.auth.manager import current_active_user
 from app.auth.rate_limit import enforce_user_rate_limit
@@ -102,6 +102,7 @@ async def post_memo(
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
     storage: Storage = Depends(get_storage),
+    transcriber: TranscriptionProvider = Depends(get_transcription_provider),
 ) -> MemoOut:
     async def chunks() -> AsyncIterator[bytes]:
         while chunk := await file.read(1024 * 1024):
@@ -109,7 +110,8 @@ async def post_memo(
 
     try:
         memo = await service.create_memo(
-            session, storage, user, file.filename or "", chunks(), title, language
+            session, storage, user, file.filename or "", chunks(), title, language,
+            quota_required=getattr(transcriber, "uses_server_key", True),
         )
         return _out(memo, None)
     except StorageTooLarge as exc:

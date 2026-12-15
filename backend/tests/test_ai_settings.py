@@ -1,7 +1,10 @@
+from types import SimpleNamespace
+
 import httpx
 import pytest
 from sqlalchemy import select, text
 
+from app.ai import provider_factory
 from app.db.models import AIFunction, AIProvider, User, UserAIKey
 from app.db.session import system_session, user_session
 from app.services import ai_settings, instance_settings
@@ -49,8 +52,6 @@ async def test_defaults_updates_and_reset_are_available_without_returning_keys(
 @pytest.mark.parametrize(
     "function,provider,model,enabled",
     [
-        ("speech", "openrouter", "openai/model", None),
-        ("web_search", "openrouter", "openai/model", True),
         ("chat", "openrouter", "invalid-no-vendor", None),
         ("chat", "openai", "bad model", None),
         ("chat", "openai", "x" * (ai_settings.MAX_MODEL_LENGTH + 1), None),
@@ -145,7 +146,7 @@ async def test_connection_uses_fake_tester_and_rate_limits_per_user(
 
     tested = await client.post("/api/v1/ai-settings/test-connection/chat")
     assert tested.status_code == 200 and tested.json() == {"ok": True, "error": None}
-    assert connection_tester.calls == [("openai", "chat", "gpt-6-luna", key)]
+    assert connection_tester.calls == [("openai", "chat", "gpt-6-luna")]
     limited = await client.post("/api/v1/ai-settings/test-connection/chat")
     assert limited.status_code == 429 and limited.json()["detail"] == "RATE_LIMITED"
     assert key not in tested.text and key not in limited.text
@@ -184,7 +185,7 @@ async def test_connection_reports_profile_key_required_when_server_fallback_is_d
     assert (await client.put("/api/v1/ai-settings/keys/openai", json={"api_key": personal_key})).status_code == 200
     result = await client.post("/api/v1/ai-settings/test-connection/chat")
     assert result.json() == {"ok": True, "error": None}
-    assert connection_tester.calls == [("openai", "chat", "gpt-6-luna", personal_key)]
+    assert connection_tester.calls == [("openai", "chat", "gpt-6-luna")]
 
 
 async def test_disabling_user_keys_blocks_setting_and_clearing_keys(
@@ -214,9 +215,7 @@ async def test_disabling_user_keys_blocks_setting_and_clearing_keys(
     assert cleared.status_code == 422 and cleared.json()["detail"] == "USER_KEYS_DISABLED"
     connection = await client.post("/api/v1/ai-settings/test-connection/chat")
     assert connection.json() == {"ok": True, "error": None}
-    assert connection_tester.calls == [
-        ("openai", "chat", "gpt-6-luna", "sk-server-private-value-123456")
-    ]
+    assert connection_tester.calls == [("openai", "chat", "gpt-6-luna")]
 
     async with user_session(user_id := (await client.get("/api/v1/users/me")).json()["id"]) as session:
         user = await session.get(User, user_id)
@@ -258,3 +257,118 @@ async def test_key_clear_removes_presence_and_audits_without_value(client: httpx
     entries = await client.get("/api/v1/agent/audit")
     assert {entry["action"] for entry in entries.json()} == {"ai_settings.key_set", "ai_settings.key_clear"}
     assert key not in entries.text
+
+
+async def test_provider_resolution_is_per_user_and_per_function(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first_id = await _login(client, "ai-provider-first@example.com")
+    await client.put("/api/v1/ai-settings/keys/openai", json={"api_key": "first-openai-key-private"})
+    await client.put("/api/v1/ai-settings/keys/openrouter", json={"api_key": "first-router-key-private"})
+    await client.put("/api/v1/ai-settings/functions/chat", json={
+        "provider": "openrouter", "model": "vendor/first-chat",
+    })
+    await client.put("/api/v1/ai-settings/functions/embedding", json={
+        "provider": "openai", "model": "text-embedding-3-small",
+    })
+
+    client.cookies.clear()
+    second_id = await _login(client, "ai-provider-second@example.com")
+    await client.put("/api/v1/ai-settings/keys/openai", json={"api_key": "second-openai-key-private"})
+    await client.put("/api/v1/ai-settings/functions/chat", json={
+        "provider": "openai", "model": "second-chat-model",
+    })
+
+    captures: list[tuple[str, str, str]] = []
+
+    def fake_openai(key: str, model: str):
+        captures.append(("openai", key, model))
+        return SimpleNamespace(client=None, model=model)
+
+    def fake_router(key: str, model: str):
+        captures.append(("openrouter", key, model))
+        return SimpleNamespace(client=None, model=model)
+
+    monkeypatch.setattr(provider_factory, "create_openai_chat_provider", fake_openai)
+    monkeypatch.setattr(provider_factory, "create_openrouter_chat_provider", fake_router)
+    monkeypatch.setattr(provider_factory, "create_openai_embedding_provider", fake_openai)
+
+    async with user_session(first_id) as session:
+        first = await session.get(User, first_id)
+        assert first is not None
+        chat_provider = await provider_factory.resolve_provider(session, first, AIFunction.CHAT)
+        embedding_provider = await provider_factory.resolve_provider(session, first, AIFunction.EMBEDDING)
+        assert (chat_provider.provider.value, chat_provider.model) == ("openrouter", "vendor/first-chat")
+        assert (embedding_provider.provider.value, embedding_provider.model) == (
+            "openai", "text-embedding-3-small"
+        )
+
+    async with user_session(second_id) as session:
+        second = await session.get(User, second_id)
+        assert second is not None
+        second_provider = await provider_factory.resolve_provider(session, second, AIFunction.CHAT)
+        assert (second_provider.provider.value, second_provider.model) == ("openai", "second-chat-model")
+
+    assert captures == [
+        ("openrouter", "first-router-key-private", "vendor/first-chat"),
+        ("openai", "first-openai-key-private", "text-embedding-3-small"),
+        ("openai", "second-openai-key-private", "second-chat-model"),
+    ]
+    monkeypatch.setattr(provider_factory, "get_settings", lambda: SimpleNamespace(openai_api_key=""))
+    async with user_session(first_id) as session:
+        second = await session.get(User, second_id)
+        assert second is not None
+        with pytest.raises(provider_factory.ProviderUnavailable):
+            await provider_factory.resolve_provider(session, second, AIFunction.CHAT)
+
+
+async def test_provider_resolution_uses_server_key_when_user_keys_are_disabled(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_id = await _login(client, "ai-provider-server-fallback@example.com")
+    await client.put("/api/v1/ai-settings/keys/openai", json={"api_key": "stored-user-key-private"})
+    captured: list[str] = []
+
+    async def user_keys_allowed(_session) -> bool:  # type: ignore[no-untyped-def]
+        return False
+
+    async def server_key_fallback_allowed(_session) -> bool:  # type: ignore[no-untyped-def]
+        return True
+
+    def fake_openai(key: str, model: str):
+        captured.append(key)
+        return SimpleNamespace(client=None, model=model)
+
+    monkeypatch.setattr(provider_factory.instance_settings, "user_keys_allowed", user_keys_allowed)
+    monkeypatch.setattr(provider_factory.instance_settings, "server_key_fallback_allowed", server_key_fallback_allowed)
+    monkeypatch.setattr(provider_factory, "get_settings", lambda: SimpleNamespace(openai_api_key="server-key"))
+    monkeypatch.setattr(provider_factory, "create_openai_chat_provider", fake_openai)
+
+    async with user_session(owner_id) as session:
+        owner = await session.get(User, owner_id)
+        assert owner is not None
+        resolved = await provider_factory.resolve_provider(session, owner, AIFunction.CHAT)
+        assert resolved.uses_server_key is True
+    assert captured == ["server-key"]
+
+
+async def test_provider_resolution_requires_profile_key_when_server_fallback_is_disabled(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_id = await _login(client, "ai-provider-no-fallback@example.com")
+
+    async def user_keys_allowed(_session) -> bool:  # type: ignore[no-untyped-def]
+        return True
+
+    async def server_key_fallback_allowed(_session) -> bool:  # type: ignore[no-untyped-def]
+        return False
+
+    monkeypatch.setattr(provider_factory.instance_settings, "user_keys_allowed", user_keys_allowed)
+    monkeypatch.setattr(provider_factory.instance_settings, "server_key_fallback_allowed", server_key_fallback_allowed)
+
+    async with user_session(owner_id) as session:
+        owner = await session.get(User, owner_id)
+        assert owner is not None
+        with pytest.raises(provider_factory.UserKeyRequired) as exc_info:
+            await provider_factory.resolve_provider(session, owner, AIFunction.CHAT)
+    assert exc_info.value.code == "USER_KEY_REQUIRED"

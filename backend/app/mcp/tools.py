@@ -35,7 +35,7 @@ class ToolContext:
     embedder: EmbeddingProvider
     storage: Storage
     token_id: str
-    chat_provider: Callable[[], ChatProvider]
+    chat_provider: Callable[[], Awaitable[ChatProvider]]
     web_search: WebSearchProvider | None
     rate_limit_store: RateLimitStore
 
@@ -218,16 +218,18 @@ async def _ask_assistant(ctx: ToolContext, args: AskAssistantInput) -> dict[str,
             raise ToolError("RATE_LIMITED") from exc
         raise
     try:
-        provider = ctx.chat_provider()
+        provider = await ctx.chat_provider()
     except HTTPException as exc:
-        if exc.status_code == 503 and exc.detail == "AI_NOT_CONFIGURED":
-            raise ToolError("AI_NOT_CONFIGURED") from exc
+        if exc.status_code == 503 and exc.detail == "AI_PROVIDER_NOT_AVAILABLE":
+            raise ToolError("AI_PROVIDER_NOT_AVAILABLE") from exc
         raise ToolError("PROVIDER_UNAVAILABLE") from exc
 
     conversation_id = args.conversation_id
     if conversation_id is None:
         try:
-            await usage.enforce_user_quota(ctx.user.id, "tokens")
+            await usage.enforce_user_quota(
+                ctx.user.id, "tokens", quota_required=getattr(provider, "uses_server_key", True)
+            )
         except usage.QuotaExceeded as exc:
             raise ToolError("QUOTA_EXCEEDED") from exc
         async with user_session(ctx.user.id) as session:
@@ -267,6 +269,9 @@ async def _ask_assistant(ctx: ToolContext, args: AskAssistantInput) -> dict[str,
         raise ToolError("CHAT_TIMEOUT") from exc
     finally:
         await events.aclose()
+        from app.ai.provider_factory import close_provider
+
+        await close_provider(provider)
 
     if message_id is None:
         raise ToolError("PROVIDER_ERROR")

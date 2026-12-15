@@ -7,7 +7,6 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.ai.providers import EmbeddingProvider, TranscriptionProvider
@@ -184,7 +183,10 @@ async def process_memo(
         has_transcript = existing is not None and bool(existing.content)
         if not has_transcript:
             try:
-                await usage.enforce_quota(session, user_id, "transcription")
+                await usage.enforce_quota(
+                    session, user_id, "transcription",
+                    quota_required=getattr(transcriber, "uses_server_key", True),
+                )
             except usage.QuotaExceeded:
                 memo.status = "failed"
                 memo.error_code = "QUOTA_EXCEEDED"
@@ -244,7 +246,9 @@ async def process_memo_job(
     segmenter: Segmenter = split_with_ffmpeg,
 ) -> None:
     """Worker entry: honours module enablement and resolves providers from configuration."""
-    from app.ai.deps import get_embedding_provider, get_transcription_provider
+    from app.ai.provider_factory import ProviderUnavailable, close_provider, resolve_provider
+    from app.db.models import AIFunction, User
+    from app.db.session import user_session
     from app.storage.deps import build_storage
     from app.worker.module_guard import ensure_module_enabled
 
@@ -254,17 +258,26 @@ async def process_memo_job(
         if str(exc) != "MODULE_DISABLED":
             raise
         return
-    if transcriber is None:
-        try:
-            transcriber = get_transcription_provider()
-        except HTTPException:
-            transcriber = None
-    if embedder is None:
-        try:
-            embedder = get_embedding_provider()
-        except HTTPException:
-            embedder = None
-    await process_memo(user_id, memo_id, storage or build_storage(), transcriber, embedder, segmenter)
+    resolved: list[object] = []
+    try:
+        async with user_session(user_id) as session:
+            user = await session.get(User, user_id)
+            if user is None:
+                return
+            if transcriber is None:
+                transcriber = await resolve_provider(session, user, AIFunction.TRANSCRIPTION)
+                resolved.append(transcriber)
+            if embedder is None:
+                embedder = await resolve_provider(session, user, AIFunction.EMBEDDING)
+                resolved.append(embedder)
+    except ProviderUnavailable as exc:
+        await _fail(user_id, memo_id, exc.code)
+        return
+    try:
+        await process_memo(user_id, memo_id, storage or build_storage(), transcriber, embedder, segmenter)
+    finally:
+        for provider in resolved:
+            await close_provider(provider)
 
 
 def _extension(mime_type: str) -> str:

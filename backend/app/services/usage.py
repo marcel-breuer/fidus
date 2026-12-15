@@ -72,8 +72,11 @@ async def quota_status(
 
 
 async def enforce_quota(
-    session: AsyncSession, user_id: str, metric: str, now: datetime | None = None
+    session: AsyncSession, user_id: str, metric: str, now: datetime | None = None,
+    *, quota_required: bool = True,
 ) -> None:
+    if not quota_required:
+        return
     current = (now or datetime.now(UTC)).astimezone(UTC)
     quotas = await instance_settings.get_quotas(session)
     limit = quotas.monthly_token_limit if metric == "tokens" else quotas.monthly_transcription_minutes
@@ -85,7 +88,9 @@ async def enforce_quota(
         raise QuotaExceeded(max(1, ceil((_next_month(current) - current).total_seconds())))
 
 
-async def enforce_user_quota(user_id: str, metric: str) -> None:
+async def enforce_user_quota(user_id: str, metric: str, *, quota_required: bool = True) -> None:
+    if not quota_required:
+        return
     async with user_session(user_id) as session:
         await enforce_quota(session, user_id, metric)
 

@@ -3,6 +3,28 @@ from dataclasses import dataclass
 from typing import Protocol
 
 
+class ProviderUnavailable(Exception):
+    """The owner's selected function cannot run with an available provider key."""
+
+    code = "AI_PROVIDER_NOT_AVAILABLE"
+
+    def __init__(self, code: str | None = None) -> None:
+        self.code = code or type(self).code
+        super().__init__(self.code)
+
+
+class UserKeyRequired(ProviderUnavailable):
+    """The owner must add a provider key because instance fallback is disabled."""
+
+    code = "USER_KEY_REQUIRED"
+
+
+class ProviderCapabilityError(Exception):
+    """The configured model cannot satisfy the requested tool or modality."""
+
+    code = "AI_CAPABILITY_NOT_AVAILABLE"
+
+
 @dataclass(frozen=True)
 class ToolCall:
     id: str

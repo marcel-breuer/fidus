@@ -5,14 +5,13 @@ import io
 import re
 import wave
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
-from openai import AsyncOpenAI
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.config import get_model_config
-from app.config import get_settings
+from app.ai.providers import ProviderUnavailable, UserKeyRequired
 from app.db.models import AIFunction, AIProvider, User, UserAIFunction, UserAIKey
 from app.services import audit, instance_settings, secrets
 
@@ -21,15 +20,16 @@ MAX_MODEL_LENGTH = 128
 MODEL_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
-# Keep this allowlist in one place so provider support can be updated after #129.
+# OpenRouter's documented chat, image, embeddings, audio and web-search endpoints
+# cover these functions; the factory fixes its base URL and adapts each response.
 ALLOWED_PROVIDERS: dict[AIFunction, frozenset[AIProvider]] = {
     AIFunction.CHAT: frozenset({AIProvider.OPENAI, AIProvider.OPENROUTER}),
     AIFunction.VISION: frozenset({AIProvider.OPENAI, AIProvider.OPENROUTER}),
     AIFunction.SUMMARY: frozenset({AIProvider.OPENAI, AIProvider.OPENROUTER}),
     AIFunction.EMBEDDING: frozenset({AIProvider.OPENAI, AIProvider.OPENROUTER}),
-    AIFunction.TRANSCRIPTION: frozenset({AIProvider.OPENAI}),
-    AIFunction.SPEECH: frozenset({AIProvider.OPENAI}),
-    AIFunction.WEB_SEARCH: frozenset({AIProvider.OPENAI}),
+    AIFunction.TRANSCRIPTION: frozenset({AIProvider.OPENAI, AIProvider.OPENROUTER}),
+    AIFunction.SPEECH: frozenset({AIProvider.OPENAI, AIProvider.OPENROUTER}),
+    AIFunction.WEB_SEARCH: frozenset({AIProvider.OPENAI, AIProvider.OPENROUTER}),
 }
 
 
@@ -38,55 +38,55 @@ class InvalidAISetting(ValueError):
 
 
 class ConnectionTester(Protocol):
-    async def test(self, provider: AIProvider, function: AIFunction, model: str, api_key: str) -> None: ...
+    async def test(self, provider: AIProvider, function: AIFunction, model: str, client: Any) -> None: ...
 
 
 class DefaultConnectionTester:
     """Make one minimal provider request without exposing SDK error details."""
 
-    async def test(self, provider: AIProvider, function: AIFunction, model: str, api_key: str) -> None:
-        client = AsyncOpenAI(
-            api_key=api_key,
-            **({"base_url": OPENROUTER_BASE_URL} if provider is AIProvider.OPENROUTER else {}),
-        )
-        try:
-            if function in {AIFunction.CHAT, AIFunction.SUMMARY}:
-                await client.chat.completions.create(
-                    model=model,
-                    messages=[{"role": "user", "content": "Reply with OK."}],
-                    max_tokens=1,
+    async def test(self, provider: AIProvider, function: AIFunction, model: str, client: Any) -> None:
+        if function in {AIFunction.CHAT, AIFunction.SUMMARY}:
+            await client.chat.completions.create(
+                model=model,
+                messages=[{"role": "user", "content": "Reply with OK."}],
+                max_tokens=1,
+            )
+        elif function is AIFunction.VISION:
+            pixel = "data:image/png;base64," + base64.b64encode(
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+                b"\x00\x00\x00\x0bIDAT\x08\xd7c\xf8\x0f\x00\x01\x01\x01\x00\x18\xdd\x8d\xb1\x00\x00\x00\x00IEND\xaeB`\x82"
+            ).decode("ascii")
+            await client.chat.completions.create(
+                model=model,
+                messages=[{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "Describe this image in one word."},
+                        {"type": "image_url", "image_url": {"url": pixel}},
+                    ],
+                }],
+                max_tokens=1,
+            )
+        elif function is AIFunction.EMBEDDING:
+            await client.embeddings.create(model=model, input=["test"])
+        elif function is AIFunction.TRANSCRIPTION:
+            audio = io.BytesIO()
+            with wave.open(audio, "wb") as sample:
+                sample.setnchannels(1)
+                sample.setsampwidth(2)
+                sample.setframerate(16000)
+                sample.writeframes(b"\x00\x00" * 1600)
+            await client.audio.transcriptions.create(
+                model=model,
+                file=("connection-test.wav", audio.getvalue()),
+                response_format="text",
+            )
+        elif function is AIFunction.SPEECH:
+            if provider is AIProvider.OPENROUTER:
+                await client.audio.speech.create(
+                    model=model, input="OK.", voice="alloy", response_format="pcm"
                 )
-            elif function is AIFunction.VISION:
-                pixel = "data:image/png;base64," + base64.b64encode(
-                    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
-                    b"\x00\x00\x00\x0bIDAT\x08\xd7c\xf8\x0f\x00\x01\x01\x01\x00\x18\xdd\x8d\xb1\x00\x00\x00\x00IEND\xaeB`\x82"
-                ).decode("ascii")
-                await client.chat.completions.create(
-                    model=model,
-                    messages=[{
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": "Describe this image in one word."},
-                            {"type": "image_url", "image_url": {"url": pixel}},
-                        ],
-                    }],
-                    max_tokens=1,
-                )
-            elif function is AIFunction.EMBEDDING:
-                await client.embeddings.create(model=model, input=["test"])
-            elif function is AIFunction.TRANSCRIPTION:
-                audio = io.BytesIO()
-                with wave.open(audio, "wb") as sample:
-                    sample.setnchannels(1)
-                    sample.setsampwidth(2)
-                    sample.setframerate(16000)
-                    sample.writeframes(b"\x00\x00" * 1600)
-                await client.audio.transcriptions.create(
-                    model=model,
-                    file=("connection-test.wav", audio.getvalue()),
-                    response_format="text",
-                )
-            elif function is AIFunction.SPEECH:
+            else:
                 async with client.realtime.connect(model=model) as connection:
                     await connection.session.update(session={
                         "type": "realtime", "output_modalities": ["audio"],
@@ -102,12 +102,17 @@ class DefaultConnectionTester:
                             if event.type == "error":
                                 raise RuntimeError("Connection failed")
                             break
-            elif function is AIFunction.WEB_SEARCH:
+        elif function is AIFunction.WEB_SEARCH:
+            if provider is AIProvider.OPENROUTER:
+                await client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": "Reply with OK."}],
+                    plugins=[{"id": "web"}],
+                )
+            else:
                 await client.responses.create(
                     model=model, input="Reply with OK.", tools=[{"type": "web_search"}]
                 )
-        finally:
-            await client.close()
 
 
 @dataclass(frozen=True)
@@ -116,16 +121,17 @@ class ConnectionTestResult:
     error: str | None = None
 
 
-def _function_defaults() -> dict[AIFunction, tuple[str, bool | None]]:
+def _function_defaults(provider: AIProvider = AIProvider.OPENAI) -> dict[AIFunction, tuple[str, bool | None]]:
     config = get_model_config()
+    defaults = config.openrouter if provider is AIProvider.OPENROUTER else config
     return {
-        AIFunction.CHAT: (config.chat, None),
-        AIFunction.VISION: (config.vision, None),
-        AIFunction.SUMMARY: (config.summary, None),
-        AIFunction.EMBEDDING: (config.embedding, None),
-        AIFunction.TRANSCRIPTION: (config.transcription, None),
-        AIFunction.SPEECH: (config.speech, None),
-        AIFunction.WEB_SEARCH: (config.chat, config.web_search),
+        AIFunction.CHAT: (defaults.chat, None),
+        AIFunction.VISION: (defaults.vision, None),
+        AIFunction.SUMMARY: (defaults.summary, None),
+        AIFunction.EMBEDDING: (defaults.embedding, None),
+        AIFunction.TRANSCRIPTION: (defaults.transcription, None),
+        AIFunction.SPEECH: (defaults.speech, None),
+        AIFunction.WEB_SEARCH: (defaults.chat, config.web_search),
     }
 
 
@@ -149,9 +155,10 @@ async def get_settings_for_user(session: AsyncSession, user: User) -> dict[str, 
     keys = {row.provider.value: True for row in key_rows}
     saved = {row.function: row for row in function_rows}
     functions: dict[str, dict[str, object]] = {}
-    for function, (default_model, default_enabled) in _function_defaults().items():
+    for function, (_, default_enabled) in _function_defaults().items():
         row = saved.get(function)
         provider = row.provider if row is not None else AIProvider.OPENAI
+        default_model = _function_defaults(provider)[function][0]
         model = row.model if row is not None and row.model is not None else default_model
         enabled = row.web_search_enabled if function is AIFunction.WEB_SEARCH and row else default_enabled
         functions[function.value] = {
@@ -272,30 +279,22 @@ async def test_connection(
     function: AIFunction,
     tester: ConnectionTester,
 ) -> ConnectionTestResult:
-    keys_allowed = await instance_settings.user_keys_allowed(session)
     rows = await get_settings_for_user(session, user)
     function_settings = rows["functions"][function.value]  # type: ignore[index]
     provider = AIProvider(function_settings["provider"])  # type: ignore[index]
     if provider not in ALLOWED_PROVIDERS[function]:
         return ConnectionTestResult(False, "PROVIDER_NOT_ALLOWED")
-    key_row = None
-    if keys_allowed:
-        key_row = await session.scalar(
-            select(UserAIKey).where(UserAIKey.user_id == user.id, UserAIKey.provider == provider)
-        )
-    api_key: str | None
-    if key_row is not None:
-        api_key = secrets.decrypt(key_row.api_key_encrypted)
-    elif provider is AIProvider.OPENAI:
-        if not await instance_settings.server_key_fallback_allowed(session):
-            return ConnectionTestResult(False, "USER_KEY_REQUIRED")
-        api_key = get_settings().openai_api_key or None
-    else:
-        api_key = None
-    if not api_key:
-        return ConnectionTestResult(False, "KEY_NOT_CONFIGURED")
+    from app.ai.provider_factory import close_provider, resolve_provider
+
     try:
-        await tester.test(provider, function, function_settings["model"], api_key)  # type: ignore[index,arg-type]
+        resolved = await resolve_provider(session, user, function)
+    except ProviderUnavailable as exc:
+        return ConnectionTestResult(
+            False,
+            "USER_KEY_REQUIRED" if isinstance(exc, UserKeyRequired) else "KEY_NOT_CONFIGURED",
+        )
+    try:
+        await tester.test(provider, function, resolved.model, resolved.client)
     except Exception as exc:
         status = getattr(exc, "status_code", None)
         if status in {401, 403}:
@@ -305,4 +304,6 @@ async def test_connection(
         else:
             error = "CONNECTION_FAILED"
         return ConnectionTestResult(False, error)
+    finally:
+        await close_provider(resolved)
     return ConnectionTestResult(True)

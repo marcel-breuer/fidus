@@ -8,6 +8,14 @@ transcription = "gpt-transcribe"
 speech = "gpt-realtime-2.1-mini"
 web_search = true
 
+[openrouter]
+chat = "openai/gpt-4o"
+vision = "openai/gpt-4o"
+summary = "openai/gpt-4o-mini"
+embedding = "openai/text-embedding-3-small"
+transcription = "openai/whisper-large-v3"
+speech = "openai/gpt-4o-mini-tts-2025-12-15"
+
 [retrieval]
 chunk_size_chars = 1200
 chunk_overlap_chars = 200
