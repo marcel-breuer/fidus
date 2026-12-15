@@ -14,6 +14,7 @@ class ModelConfig:
     transcription: str
     speech: str
     web_search: bool
+    openrouter: "OpenRouterModelDefaults"
     retrieval: "RetrievalConfig"
 
 
@@ -26,9 +27,23 @@ class RetrievalConfig:
     context_character_limit: int = 6000
 
 
+@dataclass(frozen=True)
+class OpenRouterModelDefaults:
+    chat: str
+    vision: str
+    summary: str
+    embedding: str
+    transcription: str
+    speech: str
+
+
 @lru_cache(maxsize=1)
 def get_model_config() -> ModelConfig:
     path = Path(__file__).with_name("models.toml")
     with path.open("rb") as file:
         values = tomllib.load(file)
-    return ModelConfig(**{**values, "retrieval": RetrievalConfig(**values.get("retrieval", {}))})
+    return ModelConfig(**{
+        **values,
+        "openrouter": OpenRouterModelDefaults(**values["openrouter"]),
+        "retrieval": RetrievalConfig(**values.get("retrieval", {})),
+    })

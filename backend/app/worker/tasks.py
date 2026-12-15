@@ -8,12 +8,12 @@ from fastapi import HTTPException
 from redis.asyncio import Redis
 from sqlalchemy import func, select, text
 
-from app.ai.deps import get_embedding_provider
+from app.ai.provider_factory import ProviderUnavailable, close_provider, resolve_provider
 from app.ai.providers import ChatProvider, EmbeddingProvider, WebSearchProvider
 from app.auth.rate_limit import RateLimitStore
 from app.config import get_settings
 from app.db.base import new_id
-from app.db.models import Memo, Task, User
+from app.db.models import AIFunction, Memo, Task, User
 from app.db.session import get_sessionmaker, system_session, user_session
 from app.services.audio import enqueue_memo
 from app.services.indexing import index_document, mark_document_failed
@@ -59,39 +59,38 @@ async def process_index_document(
         if str(exc) != "MODULE_DISABLED":
             raise
         return
-    try:
-        embedder = embedder or get_embedding_provider()
-    except HTTPException as exc:
-        if exc.status_code == 503:
-            await mark_document_failed(user_id, document_id, "AI_NOT_CONFIGURED")
-            return
-        raise
     chat_provider = None
-    async with user_session(user_id) as session:
-        from app.db.models import Document, FileVersion
+    resolved: list[object] = []
+    try:
+        async with user_session(user_id) as session:
+            user = await session.get(User, user_id)
+            if user is None:
+                return
+            if embedder is None:
+                embedder = await resolve_provider(session, user, AIFunction.EMBEDDING)
+                resolved.append(embedder)
+            from app.db.models import Document, FileVersion
 
-        document = await session.scalar(
-            select(Document).where(Document.id == document_id, Document.user_id == user_id)
-        )
-        if document is not None and document.version_id is not None:
-            version = await session.scalar(
-                select(FileVersion).where(
-                    FileVersion.id == document.version_id, FileVersion.user_id == user_id
-                )
+            document = await session.scalar(
+                select(Document).where(Document.id == document_id, Document.user_id == user_id)
             )
-            if version is not None and version.mime_type.lower().split(";")[0] in {
-                "image/png", "image/jpeg", "image/webp"
-            }:
-                from app.ai.deps import get_chat_provider
-
-                try:
-                    chat_provider = get_chat_provider()
-                except HTTPException as exc:
-                    if exc.status_code == 503:
-                        await mark_document_failed(user_id, document_id, "AI_NOT_CONFIGURED")
-                        return
-                    raise
-    await index_document(user_id, document_id, storage or build_storage(), embedder, chat_provider)
+            if document is not None and document.version_id is not None:
+                version = await session.scalar(select(FileVersion).where(
+                    FileVersion.id == document.version_id, FileVersion.user_id == user_id
+                ))
+                if version is not None and version.mime_type.lower().split(";")[0] in {
+                    "image/png", "image/jpeg", "image/webp"
+                }:
+                    chat_provider = await resolve_provider(session, user, AIFunction.VISION)
+                    resolved.append(chat_provider)
+    except ProviderUnavailable as exc:
+        await mark_document_failed(user_id, document_id, exc.code)
+        return
+    try:
+        await index_document(user_id, document_id, storage or build_storage(), embedder, chat_provider)
+    finally:
+        for provider in resolved:
+            await close_provider(provider)
 
 
 @broker.task(task_name="audio.transcribe_memo")
@@ -103,18 +102,25 @@ async def transcribe_memo_job(user_id: str, memo_id: str) -> None:
 
 @broker.task(task_name="chat.transcribe_dictation")
 async def transcribe_dictation_job(user_id: str, dictation_id: str) -> None:
-    from app.ai.deps import get_transcription_provider
+    from app.ai.provider_factory import ProviderUnavailable, close_provider, resolve_provider
     from app.services.chat_audio import process_dictation_job
     from app.storage.deps import build_storage
 
     try:
-        provider = get_transcription_provider()
-    except HTTPException:
+        async with user_session(user_id) as session:
+            user = await session.get(User, user_id)
+            if user is None:
+                return
+            provider = await resolve_provider(session, user, AIFunction.TRANSCRIPTION)
+    except ProviderUnavailable as exc:
         from app.services.chat_audio import fail_dictation
 
-        await fail_dictation(user_id, dictation_id, "AI_NOT_CONFIGURED", build_storage())
+        await fail_dictation(user_id, dictation_id, exc.code, build_storage())
         return
-    await process_dictation_job(user_id, dictation_id, build_storage(), provider)
+    try:
+        await process_dictation_job(user_id, dictation_id, build_storage(), provider)
+    finally:
+        await close_provider(provider)
 
 
 @broker.task(task_name="sessions.purge_expired", schedule=[{"cron": "15 3 * * *"}])
@@ -326,7 +332,6 @@ async def process_routine_run(
     redis: RedisPublisher | None = None,
 ) -> None:
     """Claim and execute one routine through the shared chat service."""
-    from fastapi import HTTPException
     from sqlalchemy import update
 
     from app.auth.rate_limit import enforce_user_rate_limit_for
@@ -392,11 +397,39 @@ async def process_routine_run(
         return
     assert user is not None and routine_snapshot is not None
 
+    resolved: list[object] = []
     try:
+        from app.ai.provider_factory import ProviderUnavailable
+
         async with user_session(user_id) as session:
-            await usage.enforce_quota(session, user_id, "tokens", current_time)
+            if provider is None:
+                provider = await resolve_provider(session, user, AIFunction.CHAT)
+                resolved.append(provider)
+            if embedder is None:
+                embedder = await resolve_provider(session, user, AIFunction.EMBEDDING)
+                resolved.append(embedder)
+            if routine_snapshot["web_search"] and web_search is None:
+                try:
+                    web_search = await resolve_provider(session, user, AIFunction.WEB_SEARCH)
+                    resolved.append(web_search)
+                except ProviderUnavailable:
+                    web_search = None
+            elif not routine_snapshot["web_search"]:
+                web_search = None
+            await usage.enforce_quota(
+                session, user_id, "tokens", current_time,
+                quota_required=getattr(provider, "uses_server_key", True),
+            )
         if rate_limit_store is not None:
             await enforce_user_rate_limit_for(user, "chat", rate_limit_store)
+    except ProviderUnavailable as exc:
+        for resolved_provider in resolved:
+            await close_provider(resolved_provider)
+        await routines.finish_run(
+            user_id, routine_id, run_id, "failed", now=current_time,
+            skip_reason=exc.code,
+        )
+        return
     except usage.QuotaExceeded:
         await routines.finish_run(
             user_id, routine_id, run_id, "skipped", now=current_time, skip_reason="QUOTA_EXCEEDED"
@@ -409,6 +442,8 @@ async def process_routine_run(
             user_id, routine_id, run_id, status, now=current_time, skip_reason=reason
         )
     if reason is not None:
+        for resolved_provider in resolved:
+            await close_provider(resolved_provider)
         if redis is not None:
             try:
                 await redis.publish(f"routines:{user_id}", "updated")
@@ -430,33 +465,15 @@ async def process_routine_run(
             )
             conversation_id = conversation.id
     except Exception:
+        for resolved_provider in resolved:
+            await close_provider(resolved_provider)
         logger.warning("Could not create routine conversation", extra={"user_id": user_id})
         await routines.finish_run(
             user_id, routine_id, run_id, "failed", now=current_time, skip_reason="CONVERSATION_FAILED"
         )
         return
 
-    try:
-        from app.ai.deps import get_chat_provider, get_embedding_provider, get_web_search_provider
-
-        provider = provider or get_chat_provider()
-        embedder = embedder or get_embedding_provider()
-        if routine_snapshot["web_search"]:
-            web_search = web_search or get_web_search_provider()
-        else:
-            web_search = None
-        storage = storage or build_storage()
-    except HTTPException:
-        await routines.finish_run(
-            user_id,
-            routine_id,
-            run_id,
-            "failed",
-            now=current_time,
-            skip_reason="AI_NOT_CONFIGURED",
-            conversation_id=conversation_id,
-        )
-        return
+    storage = storage or build_storage()
 
     completed = False
     failed = False
@@ -507,6 +524,8 @@ async def process_routine_run(
             await redis.publish(f"routines:{user_id}", "updated")
         except Exception:
             logger.warning("Could not publish routine update", extra={"user_id": user_id})
+    for resolved_provider in resolved:
+        await close_provider(resolved_provider)
 
 
 @broker.task(task_name="routines.schedule_due", schedule=[{"cron": "* * * * *"}])

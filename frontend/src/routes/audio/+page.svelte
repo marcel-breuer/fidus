@@ -46,6 +46,8 @@
 	};
 	const reasonKeys: Record<string, MessageKey> = {
 		AI_NOT_CONFIGURED: 'audio.reasonAiNotConfigured',
+		AI_PROVIDER_NOT_AVAILABLE: 'audio.reasonAiNotConfigured',
+		USER_KEY_REQUIRED: 'audio.reasonUserKeyRequired',
 		TRANSCRIPTION_FAILED: 'audio.reasonTranscriptionFailed',
 		EMPTY_TRANSCRIPT: 'audio.reasonEmptyTranscript',
 		CORRUPT_AUDIO: 'audio.reasonCorruptAudio',

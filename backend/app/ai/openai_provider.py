@@ -9,6 +9,7 @@ from app.ai.providers import (
     ChatEvent,
     ChatRequest,
     Completed,
+    ProviderCapabilityError,
     TextDelta,
     ToolCall,
     Usage,
@@ -18,8 +19,9 @@ from app.ai.providers import (
 
 
 class OpenAIChatProvider:
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, model: str | None = None) -> None:
         self.client = client
+        self.model = model or get_model_config().chat
 
     async def stream(self, request: ChatRequest) -> AsyncIterator[ChatEvent]:
         input_items: list[dict[str, Any]] = []
@@ -48,12 +50,18 @@ class OpenAIChatProvider:
                  "parameters": tool.parameters}
                 for tool in request.tools
             ]
-        response = await self.client.responses.create(
-            model=get_model_config().chat,
-            input=input_items,
-            stream=True,
-            **options,
-        )
+        try:
+            response = await self.client.responses.create(
+                model=self.model,
+                input=input_items,
+                stream=True,
+                **options,
+            )
+        except Exception as exc:
+            needs_capability = bool(request.tools or any(m.image_data_urls for m in request.messages))
+            if getattr(exc, "status_code", None) == 400 and needs_capability:
+                raise ProviderCapabilityError from exc
+            raise
         async for event in response:
             event_type = getattr(event, "type", None)
             if event_type == "response.output_text.delta":
@@ -76,22 +84,108 @@ class OpenAIChatProvider:
                 )
 
 
-def create_openai_chat_provider(api_key: str) -> OpenAIChatProvider:
+def create_openai_chat_provider(
+    api_key: str, model: str | None = None, base_url: str | None = None,
+) -> OpenAIChatProvider:
     from openai import AsyncOpenAI
 
-    return OpenAIChatProvider(AsyncOpenAI(api_key=api_key))
+    return OpenAIChatProvider(AsyncOpenAI(api_key=api_key, **({"base_url": base_url} if base_url else {})), model)
+
+
+class OpenRouterChatProvider:
+    """Chat Completions adapter for OpenRouter streaming, tools and image inputs."""
+
+    def __init__(self, client: Any, model: str) -> None:
+        self.client = client
+        self.model = model
+
+    async def stream(self, request: ChatRequest) -> AsyncIterator[ChatEvent]:
+        messages: list[dict[str, Any]] = []
+        if request.system is not None:
+            messages.append({"role": "system", "content": request.system})
+        for item in request.messages:
+            if item.tool_call is not None:
+                messages.append({
+                    "role": "assistant",
+                    "content": item.content or None,
+                    "tool_calls": [{
+                        "id": item.tool_call.id,
+                        "type": "function",
+                        "function": {"name": item.tool_call.name, "arguments": item.tool_call.arguments_json},
+                    }],
+                })
+            elif item.role == "tool":
+                messages.append({"role": "tool", "tool_call_id": item.tool_call_id, "content": item.content})
+            elif item.image_data_urls:
+                content: list[dict[str, Any]] = [{"type": "text", "text": item.content}]
+                content.extend({"type": "image_url", "image_url": {"url": url}} for url in item.image_data_urls)
+                messages.append({"role": item.role, "content": content})
+            else:
+                messages.append({"role": item.role, "content": item.content})
+        options: dict[str, Any] = {}
+        if request.tools:
+            options["tools"] = [{
+                "type": "function",
+                "function": {"name": tool.name, "description": tool.description, "parameters": tool.parameters},
+            } for tool in request.tools]
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                stream=True,
+                stream_options={"include_usage": True},
+                **options,
+            )
+        except Exception as exc:
+            needs_capability = bool(request.tools or any(m.image_data_urls for m in request.messages))
+            if getattr(exc, "status_code", None) == 400 and needs_capability:
+                raise ProviderCapabilityError from exc
+            raise
+        tool_calls: dict[int, dict[str, str]] = {}
+        async for chunk in response:
+            for choice in getattr(chunk, "choices", []) or []:
+                delta = getattr(choice, "delta", None)
+                content = getattr(delta, "content", None)
+                if isinstance(content, str) and content:
+                    yield TextDelta(content)
+                for call in getattr(delta, "tool_calls", []) or []:
+                    state = tool_calls.setdefault(call.index, {"id": "", "name": "", "arguments": ""})
+                    if getattr(call, "id", None):
+                        state["id"] = call.id
+                    function = getattr(call, "function", None)
+                    if function is not None:
+                        state["name"] += getattr(function, "name", None) or ""
+                        state["arguments"] += getattr(function, "arguments", None) or ""
+            if getattr(chunk, "usage", None) is not None:
+                for index in sorted(tool_calls):
+                    call = tool_calls[index]
+                    yield ToolCall(call["id"], call["name"], call["arguments"])
+                tool_calls.clear()
+                yield Completed(Usage(chunk.usage.prompt_tokens, chunk.usage.completion_tokens))
+        for index in sorted(tool_calls):
+            call = tool_calls[index]
+            yield ToolCall(call["id"], call["name"], call["arguments"])
+
+
+def create_openrouter_chat_provider(api_key: str, model: str) -> OpenRouterChatProvider:
+    from openai import AsyncOpenAI
+
+    return OpenRouterChatProvider(
+        AsyncOpenAI(api_key=api_key, base_url="https://openrouter.ai/api/v1"), model
+    )
 
 
 class OpenAIEmbeddingProvider:
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, model: str | None = None) -> None:
         self.client = client
+        self.model = model or get_model_config().embedding
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         config = get_model_config()
         vectors: list[list[float]] = []
         for start in range(0, len(texts), 64):
             response = await self.client.embeddings.create(
-                model=config.embedding,
+                model=self.model,
                 input=texts[start:start + 64],
                 dimensions=config.embedding_dimensions,
             )
@@ -99,22 +193,25 @@ class OpenAIEmbeddingProvider:
         return vectors
 
 
-def create_openai_embedding_provider(api_key: str) -> OpenAIEmbeddingProvider:
+def create_openai_embedding_provider(
+    api_key: str, model: str | None = None, base_url: str | None = None,
+) -> OpenAIEmbeddingProvider:
     from openai import AsyncOpenAI
 
-    return OpenAIEmbeddingProvider(AsyncOpenAI(api_key=api_key))
+    return OpenAIEmbeddingProvider(AsyncOpenAI(api_key=api_key, **({"base_url": base_url} if base_url else {})), model)
 
 
 class OpenAITranscriptionProvider:
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, model: str | None = None) -> None:
         self.client = client
+        self.model = model or get_model_config().transcription
 
     async def transcribe(self, audio: bytes, filename: str, language: str | None = None) -> str:
         kwargs: dict[str, Any] = {}
         if language:
             kwargs["language"] = language
         response = await self.client.audio.transcriptions.create(
-            model=get_model_config().transcription,
+            model=self.model,
             file=(filename, audio),
             response_format="text",
             **kwargs,
@@ -122,10 +219,13 @@ class OpenAITranscriptionProvider:
         return (response if isinstance(response, str) else response.text).strip()
 
 
-def create_openai_transcription_provider(api_key: str) -> OpenAITranscriptionProvider:
+def create_openai_transcription_provider(
+    api_key: str, model: str | None = None, base_url: str | None = None,
+) -> OpenAITranscriptionProvider:
     from openai import AsyncOpenAI
 
-    return OpenAITranscriptionProvider(AsyncOpenAI(api_key=api_key))
+    client = AsyncOpenAI(api_key=api_key, **({"base_url": base_url} if base_url else {}))
+    return OpenAITranscriptionProvider(client, model)
 
 
 SPEECH_INSTRUCTIONS = (
@@ -141,12 +241,13 @@ class OpenAISpeechProvider:
     OpenAI directs speech output to the Realtime API.
     """
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, model: str | None = None) -> None:
         self.client = client
+        self.model = model or get_model_config().speech
 
     async def synthesize(self, text: str) -> bytes:
         pcm = bytearray()
-        async with self.client.realtime.connect(model=get_model_config().speech) as connection:
+        async with self.client.realtime.connect(model=self.model) as connection:
             await connection.session.update(
                 session={
                     "type": "realtime",
@@ -176,19 +277,67 @@ class OpenAISpeechProvider:
         return buffer.getvalue()
 
 
-def create_openai_speech_provider(api_key: str) -> OpenAISpeechProvider:
+def create_openai_speech_provider(
+    api_key: str, model: str | None = None, base_url: str | None = None,
+) -> OpenAISpeechProvider:
     from openai import AsyncOpenAI
 
-    return OpenAISpeechProvider(AsyncOpenAI(api_key=api_key))
+    return OpenAISpeechProvider(AsyncOpenAI(api_key=api_key, **({"base_url": base_url} if base_url else {})), model)
+
+
+class OpenRouterSpeechProvider:
+    """Use OpenRouter's speech endpoint and return the WAV shape required by services."""
+
+    def __init__(self, client: Any, model: str, voice: str = "alloy") -> None:
+        self.client = client
+        self.model = model
+        self.voice = voice
+
+    async def synthesize(self, text: str) -> bytes:
+        response = await self.client.audio.speech.create(
+            model=self.model, input=text, voice=self.voice, response_format="pcm"
+        )
+        pcm = await response.aread() if hasattr(response, "aread") else response.read()
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(24000)
+            wav.writeframes(pcm)
+        return buffer.getvalue()
+
+
+class OpenRouterWebSearch:
+    """OpenRouter's hosted web plugin behind the existing search protocol."""
+
+    def __init__(self, client: Any, model: str) -> None:
+        self.client = client
+        self.model = model
+
+    async def search(self, query: str) -> WebSearchResult:
+        response = await self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": query}],
+            plugins=[{"id": "web"}],
+        )
+        message = response.choices[0].message
+        raw_sources = getattr(message, "citations", None) or []
+        sources = [
+            WebSource(title=getattr(item, "title", None) or getattr(item, "url", ""),
+                      url=getattr(item, "url", ""))
+            for item in raw_sources if getattr(item, "url", None)
+        ]
+        return WebSearchResult(answer=(getattr(message, "content", None) or "").strip(), sources=sources)
 class OpenAIWebSearch:
     """Web search through the Responses API `web_search` tool, with an injected client."""
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, model: str | None = None) -> None:
         self.client = client
+        self.model = model or get_model_config().chat
 
     async def search(self, query: str) -> WebSearchResult:
         response = await self.client.responses.create(
-            model=get_model_config().chat,
+            model=self.model,
             input=query,
             tools=[{"type": "web_search"}],
         )
@@ -208,7 +357,9 @@ class OpenAIWebSearch:
         return WebSearchResult(answer="\n".join(answer_parts).strip(), sources=list(sources.values()))
 
 
-def create_openai_web_search(api_key: str) -> OpenAIWebSearch:
+def create_openai_web_search(
+    api_key: str, model: str | None = None, base_url: str | None = None,
+) -> OpenAIWebSearch:
     from openai import AsyncOpenAI
 
-    return OpenAIWebSearch(AsyncOpenAI(api_key=api_key))
+    return OpenAIWebSearch(AsyncOpenAI(api_key=api_key, **({"base_url": base_url} if base_url else {})), model)

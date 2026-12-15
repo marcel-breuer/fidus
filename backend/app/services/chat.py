@@ -15,6 +15,7 @@ from app.ai.providers import (
     ChatRequest,
     Completed,
     EmbeddingProvider,
+    ProviderCapabilityError,
     TextDelta,
     ToolCall,
     WebSearchProvider,
@@ -174,6 +175,7 @@ async def run_chat_turn(
     now: datetime | None = None,
     *,
     embedder: EmbeddingProvider | None = None,
+    vision_provider: ChatProvider | None = None,
     web_search: WebSearchProvider | None = None,
     storage: Storage | None = None,
     attachment_ids: list[str] | None = None,
@@ -189,7 +191,10 @@ async def run_chat_turn(
         conversation = await conversations.get_conversation(session, user, conversation_id)
         if conversation is None:
             raise NotFound
-        await usage.enforce_quota(session, user.id, "tokens", current_time)
+        await usage.enforce_quota(
+            session, user.id, "tokens", current_time,
+            quota_required=getattr(provider, "uses_server_key", True),
+        )
         stored = None if decision_notice else await conversations.add_message(
             session, user, conversation_id, "user", user_text
         )
@@ -296,7 +301,12 @@ async def run_chat_turn(
             )
             calls: list[ToolCall] = []
             completed = False
-            async for event in provider.stream(request):
+            turn_provider = (
+                vision_provider
+                if vision_provider is not None and any(message.image_data_urls for message in history)
+                else provider
+            )
+            async for event in turn_provider.stream(request):
                 if isinstance(event, TextDelta):
                     answer.append(event.text)
                     yield Delta(event.text)
@@ -341,6 +351,11 @@ async def run_chat_turn(
                 history.append(ChatMessage(role="tool", content=_tool_output(payload), tool_call_id=call.id))
             if awaiting_user:
                 break
+    except ProviderCapabilityError:
+        logger.info("Selected model lacks a required capability", extra={"user_id": user.id})
+        await usage.record(user.id, chat_requests=1, input_tokens=input_tokens, output_tokens=output_tokens)
+        yield Error(code=ProviderCapabilityError.code)
+        return
     except Exception:
         logger.warning("Chat turn failed", exc_info=True)
         await usage.record(user.id, chat_requests=1, input_tokens=input_tokens, output_tokens=output_tokens)

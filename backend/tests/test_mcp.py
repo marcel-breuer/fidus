@@ -541,12 +541,12 @@ async def test_ask_assistant_reports_unconfigured_provider_as_tool_error(
 
     _, token = await _signup(client, "mcp-ask-unconfigured@example.com", ["chat:use"])
 
-    def unconfigured(_request):
-        raise HTTPException(status_code=503, detail="AI_NOT_CONFIGURED")
+    async def unconfigured(_request, _principal):
+        raise HTTPException(status_code=503, detail="AI_PROVIDER_NOT_AVAILABLE")
 
     monkeypatch.setattr("app.mcp.router._chat_provider", unconfigured)
     result = (await call(client, token, "ask_assistant", {"message": "Hello"}))['result']
-    assert result["isError"] is True and result["content"][0]["text"] == "AI_NOT_CONFIGURED"
+    assert result["isError"] is True and result["content"][0]["text"] == "AI_PROVIDER_NOT_AVAILABLE"
 
 
 async def test_ask_assistant_timeout_is_a_stable_tool_error(
@@ -758,7 +758,7 @@ async def test_knowledge_search_reports_missing_ai_configuration_as_tool_error(
     # Protocol-level calls keep working without a provider key.
     assert (await rpc(client, token, "tools/list")).status_code == 200
     result = (await call(client, token, "search_knowledge", {"query": "anything"}))["result"]
-    assert result["isError"] is True and result["content"][0]["text"] == "AI_NOT_CONFIGURED"
+    assert result["isError"] is True and result["content"][0]["text"] == "AI_PROVIDER_NOT_AVAILABLE"
 
 
 # --- cross-user isolation ------------------------------------------------------------------

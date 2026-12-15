@@ -107,6 +107,12 @@ async def test_quota_usage_is_user_scoped_and_resets_at_utc_month_boundary(
         with pytest.raises(usage.QuotaExceeded):
             await usage.enforce_quota(session, owner_id, "tokens", before_boundary)
         await usage.enforce_quota(session, owner_id, "tokens", datetime(2026, 4, 1, tzinfo=UTC))
+        await usage.enforce_quota(
+            session, owner_id, "tokens", before_boundary, quota_required=False
+        )
+        await usage.enforce_quota(
+            session, owner_id, "tokens", before_boundary, quota_required=False
+        )
 
 
 async def test_row_level_security_hides_other_users_counters(client: httpx.AsyncClient) -> None:

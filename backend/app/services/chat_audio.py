@@ -89,6 +89,7 @@ async def transcribe_dictation(
     filename: str,
     transcriber: TranscriptionProvider,
     language: str | None = None,
+    *, quota_required: bool = True,
 ) -> str:
     if not data:
         raise ChatAudioError("EMPTY_FILE")
@@ -97,7 +98,7 @@ async def transcribe_dictation(
     if language is not None and not (language.isalpha() and 2 <= len(language) <= 3):
         raise ChatAudioError("INVALID_LANGUAGE")
     try:
-        await usage.enforce_user_quota(user_id, "transcription")
+        await usage.enforce_user_quota(user_id, "transcription", quota_required=quota_required)
         result = await transcribe_short_clip(
             data, filename, transcriber, MAX_DICTATION_SECONDS, language.lower() if language else None
         )
@@ -117,6 +118,7 @@ async def queue_dictation(
     filename: str,
     language: str | None,
     storage: Storage,
+    *, quota_required: bool = True,
 ) -> Dictation:
     """Store and enqueue a long dictation after checking the user's quota."""
     if not data:
@@ -126,7 +128,7 @@ async def queue_dictation(
     if language is not None and not (language.isalpha() and 2 <= len(language) <= 3):
         raise ChatAudioError("INVALID_LANGUAGE")
     try:
-        await usage.enforce_quota(session, user_id, "transcription")
+        await usage.enforce_quota(session, user_id, "transcription", quota_required=quota_required)
     except usage.QuotaExceeded as exc:
         raise ChatAudioError("QUOTA_EXCEEDED", exc.retry_after) from exc
     name = filename.replace("\\", "/").rsplit("/", 1)[-1][:255]
@@ -204,7 +206,10 @@ async def process_dictation_job(
             return
         audio_key, filename, language = item.audio_key, item.filename, item.language
         try:
-            await usage.enforce_quota(session, user_id, "transcription")
+            await usage.enforce_quota(
+                session, user_id, "transcription",
+                quota_required=getattr(transcriber, "uses_server_key", True),
+            )
         except usage.QuotaExceeded:
             item.status = "failed"
             item.error_code = "QUOTA_EXCEEDED"

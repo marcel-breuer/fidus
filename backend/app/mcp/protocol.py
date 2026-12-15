@@ -3,7 +3,7 @@
 The server is stateless: no sessions or server-initiated messages."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Any
@@ -54,7 +54,7 @@ class McpContext:
     open_session: Callable[[], AbstractAsyncContextManager[AsyncSession]]
     embedder: EmbeddingProvider
     storage: Storage
-    chat_provider: Callable[[], ChatProvider]
+    chat_provider: Callable[[], Awaitable[ChatProvider]]
     web_search: WebSearchProvider | None
     rate_limit_store: RateLimitStore
 

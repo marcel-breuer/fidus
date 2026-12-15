@@ -13,6 +13,7 @@ from app.ai.deps import (
     get_embedding_provider,
     get_speech_provider,
     get_transcription_provider,
+    get_vision_provider,
     get_web_search_provider,
 )
 from app.ai.providers import ChatProvider, EmbeddingProvider, SpeechProvider, TranscriptionProvider, WebSearchProvider
@@ -192,6 +193,7 @@ async def stream_message(
     session: AsyncSession = Depends(get_user_scoped_session),
     provider: ChatProvider = Depends(get_chat_provider),
     embedder: EmbeddingProvider = Depends(get_embedding_provider),
+    vision_provider: ChatProvider = Depends(get_vision_provider),
     web_search: WebSearchProvider | None = Depends(get_web_search_provider),
     storage: Storage = Depends(get_storage),
 ) -> StreamingResponse:
@@ -201,7 +203,8 @@ async def stream_message(
         status = 404 if exc.code == "ATTACHMENT_NOT_FOUND" else 422
         raise HTTPException(status_code=status, detail=exc.code) from exc
     events = chat_service.run_chat_turn(
-        user, conversation_id, body.content, provider, embedder=embedder, web_search=web_search, storage=storage,
+        user, conversation_id, body.content, provider, embedder=embedder, vision_provider=vision_provider,
+        web_search=web_search, storage=storage,
         attachment_ids=body.attachment_ids,
     )
     try:
@@ -242,13 +245,17 @@ async def transcribe_dictation(
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND")
     data = await file.read(chat_audio.MAX_DICTATION_BYTES + 1)
     try:
-        text = await chat_audio.transcribe_dictation(user.id, data, file.filename or "", provider, language)
+        quota_required = getattr(provider, "uses_server_key", True)
+        text = await chat_audio.transcribe_dictation(
+            user.id, data, file.filename or "", provider, language, quota_required=quota_required
+        )
         return DictationOut(text=text)
     except chat_audio.ChatAudioError as exc:
         if exc.code == "CLIP_TOO_LONG":
             try:
                 item = await chat_audio.queue_dictation(
-                    session, user.id, conversation_id, data, file.filename or "", language, storage
+                    session, user.id, conversation_id, data, file.filename or "", language, storage,
+                    quota_required=quota_required,
                 )
                 return DictationOut(id=item.id, status="pending")
             except chat_audio.ChatAudioError as queue_error:
@@ -339,6 +346,7 @@ async def continue_after_action(
     session: AsyncSession = Depends(get_user_scoped_session),
     provider: ChatProvider = Depends(get_chat_provider),
     embedder: EmbeddingProvider = Depends(get_embedding_provider),
+    vision_provider: ChatProvider = Depends(get_vision_provider),
     web_search: WebSearchProvider | None = Depends(get_web_search_provider),
     storage: Storage = Depends(get_storage),
 ) -> StreamingResponse:
@@ -358,6 +366,7 @@ async def continue_after_action(
     )
     events = chat_service.run_chat_turn(
         user, conversation_id, "", provider, embedder=embedder, web_search=web_search,
+        vision_provider=vision_provider,
         storage=storage, decision_notice=notice, knowledge_notice=knowledge_notice,
         knowledge_filed_notice=filing_notice,
     )

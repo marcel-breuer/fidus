@@ -48,9 +48,10 @@ async def create_memo(
     content: AsyncIterator[bytes],
     title: str | None = None,
     language: str | None = None,
+    *, quota_required: bool = True,
 ) -> Memo:
     try:
-        await usage.enforce_quota(session, user.id, "transcription")
+        await usage.enforce_quota(session, user.id, "transcription", quota_required=quota_required)
     except usage.QuotaExceeded as exc:
         raise AudioError("QUOTA_EXCEEDED", exc.retry_after) from exc
     name = _clean(filename.replace("\\", "/").split("/")[-1], 255)

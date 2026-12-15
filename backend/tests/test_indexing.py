@@ -95,9 +95,9 @@ async def test_worker_indexing_reports_extraction_failure(
 async def test_worker_marks_document_ai_not_configured(
 	client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-	from fastapi import HTTPException
 	from sqlalchemy import select
 
+	from app.ai.provider_factory import ProviderUnavailable
 	from app.db.models import Document
 	from app.db.session import user_session
 
@@ -111,16 +111,16 @@ async def test_worker_marks_document_ai_not_configured(
 		document_id = await session.scalar(select(Document.id).where(Document.node_id == node_id))
 	assert document_id is not None
 
-	def no_key():
-		raise HTTPException(status_code=503, detail="AI_NOT_CONFIGURED")
+	async def no_key(session, user, function):
+		raise ProviderUnavailable
 
-	monkeypatch.setattr("app.worker.tasks.get_embedding_provider", no_key)
+	monkeypatch.setattr("app.worker.tasks.resolve_provider", no_key)
 	from app.worker.tasks import index_document_job
 
 	await index_document_job(user_id, document_id)
 	status = await client.get(f"/api/v1/files/nodes/{node_id}/document")
 	assert status.json()["status"] == "failed"
-	assert status.json()["error_code"] == "AI_NOT_CONFIGURED"
+	assert status.json()["error_code"] == "AI_PROVIDER_NOT_AVAILABLE"
 
 
 async def test_image_indexing_uses_one_chat_call_and_stores_searchable_text(
@@ -135,7 +135,12 @@ async def test_image_indexing_uses_one_chat_call_and_stores_searchable_text(
 
 	monkeypatch.setattr("app.services.indexing.enqueue_index_document", ignore_queue)
 	provider = FakeChatProvider([TextDelta("A screenshot contains violetinvoice 7392."), Completed(Usage(12, 8))])
-	monkeypatch.setattr("app.ai.deps.get_chat_provider", lambda: provider)
+	async def resolve(session, user, function):
+		from app.db.models import AIFunction
+		assert function is AIFunction.VISION
+		return provider
+
+	monkeypatch.setattr("app.worker.tasks.resolve_provider", resolve)
 	user_id = await _login(client, "image-indexing@example.com")
 	image = (
 		b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\x0dIHDR"
