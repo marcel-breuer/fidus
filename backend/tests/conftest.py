@@ -61,6 +61,14 @@ from app.storage.deps import get_storage  # noqa: E402
 from app.storage.memory import MemoryStorage  # noqa: E402
 
 
+class FakeConnectionTester:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str, str]] = []
+
+    async def test(self, provider, function, model, api_key) -> None:  # type: ignore[no-untyped-def]
+        self.calls.append((provider.value, function.value, model, api_key))
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.now = 0.0
@@ -135,6 +143,8 @@ def settings():  # type: ignore[no-untyped-def]
         current.file_upload_rate_limit_window_seconds,
         current.transcription_rate_limit_requests,
         current.transcription_rate_limit_window_seconds,
+        current.ai_settings_test_connection_rate_limit_requests,
+        current.ai_settings_test_connection_rate_limit_window_seconds,
     )
     yield current
     (
@@ -147,6 +157,8 @@ def settings():  # type: ignore[no-untyped-def]
         current.file_upload_rate_limit_window_seconds,
         current.transcription_rate_limit_requests,
         current.transcription_rate_limit_window_seconds,
+        current.ai_settings_test_connection_rate_limit_requests,
+        current.ai_settings_test_connection_rate_limit_window_seconds,
     ) = original
 
 
@@ -171,6 +183,11 @@ def rate_limit_store(fake_clock: FakeClock) -> InMemoryRateLimitStore:
 
 
 @pytest.fixture
+def connection_tester() -> FakeConnectionTester:
+    return FakeConnectionTester()
+
+
+@pytest.fixture
 def chat_provider() -> FakeChatProvider:
     return FakeChatProvider([TextDelta("Hello"), Completed(Usage(4, 2))])
 
@@ -187,6 +204,7 @@ async def client(
     web_search: FakeWebSearchProvider,
     memory_storage: MemoryStorage,
     speech_provider: FakeSpeechProvider,
+    connection_tester: FakeConnectionTester,
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app()
@@ -198,6 +216,9 @@ async def client(
     app.dependency_overrides[get_storage] = lambda: memory_storage
     app.dependency_overrides[get_speech_provider] = lambda: speech_provider
     app.dependency_overrides[get_transcription_provider] = lambda: FakeTranscriptionProvider(["test transcript"])
+    from app.api.ai_settings import get_connection_tester
+
+    app.dependency_overrides[get_connection_tester] = lambda: connection_tester
     async def skip_index_queue(user_id: str, document_id: str) -> None:
         return None
 

@@ -1,6 +1,68 @@
 {
   "components": {
     "schemas": {
+      "AIFunction": {
+        "enum": [
+          "chat",
+          "vision",
+          "summary",
+          "embedding",
+          "transcription",
+          "speech",
+          "web_search"
+        ],
+        "title": "AIFunction",
+        "type": "string"
+      },
+      "AIProvider": {
+        "enum": [
+          "openai",
+          "openrouter"
+        ],
+        "title": "AIProvider",
+        "type": "string"
+      },
+      "AISettingsOut": {
+        "properties": {
+          "functions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FunctionSettingsOut"
+            },
+            "title": "Functions",
+            "type": "object"
+          },
+          "providers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ProviderSettingsOut"
+            },
+            "title": "Providers",
+            "type": "object"
+          }
+        },
+        "required": [
+          "functions",
+          "providers"
+        ],
+        "title": "AISettingsOut",
+        "type": "object"
+      },
+      "APIKeyIn": {
+        "properties": {
+          "api_key": {
+            "format": "password",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Api Key",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "api_key"
+        ],
+        "title": "APIKeyIn",
+        "type": "object"
+      },
       "AdminAuditEntryOut": {
         "properties": {
           "action": {
@@ -732,6 +794,37 @@
         "title": "CitationOut",
         "type": "object"
       },
+      "ConnectionTestOut": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "enum": [
+                  "KEY_NOT_CONFIGURED",
+                  "PROVIDER_NOT_ALLOWED",
+                  "INVALID_API_KEY",
+                  "MODEL_UNAVAILABLE",
+                  "CONNECTION_FAILED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "ConnectionTestOut",
+        "type": "object"
+      },
       "ConsentRequest": {
         "properties": {
           "approved": {
@@ -1036,6 +1129,79 @@
           "name"
         ],
         "title": "FolderCreate",
+        "type": "object"
+      },
+      "FunctionSettingsIn": {
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/AIProvider"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "FunctionSettingsIn",
+        "type": "object"
+      },
+      "FunctionSettingsOut": {
+        "properties": {
+          "default_model": {
+            "title": "Default Model",
+            "type": "string"
+          },
+          "default_provider": {
+            "$ref": "#/components/schemas/AIProvider"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/AIProvider"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "default_provider",
+          "default_model",
+          "enabled"
+        ],
+        "title": "FunctionSettingsOut",
         "type": "object"
       },
       "GlobalSearchOut": {
@@ -1915,6 +2081,37 @@
           }
         },
         "title": "NodeUpdate",
+        "type": "object"
+      },
+      "ProviderKeyOut": {
+        "properties": {
+          "has_key": {
+            "const": true,
+            "title": "Has Key",
+            "type": "boolean"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/AIProvider"
+          }
+        },
+        "required": [
+          "provider",
+          "has_key"
+        ],
+        "title": "ProviderKeyOut",
+        "type": "object"
+      },
+      "ProviderSettingsOut": {
+        "properties": {
+          "has_key": {
+            "title": "Has Key",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_key"
+        ],
+        "title": "ProviderSettingsOut",
         "type": "object"
       },
       "QuotasOut": {
@@ -4528,6 +4725,271 @@
         "summary": "Put Agent Settings",
         "tags": [
           "agent"
+        ]
+      }
+    },
+    "/api/v1/ai-settings": {
+      "get": {
+        "operationId": "get_ai_settings_api_v1_ai_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AISettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Get Ai Settings",
+        "tags": [
+          "ai settings"
+        ]
+      }
+    },
+    "/api/v1/ai-settings/functions/{function}": {
+      "delete": {
+        "operationId": "delete_function_settings_api_v1_ai_settings_functions__function__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "function",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AIFunction"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FunctionSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Delete Function Settings",
+        "tags": [
+          "ai settings"
+        ]
+      },
+      "put": {
+        "operationId": "put_function_settings_api_v1_ai_settings_functions__function__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "function",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AIFunction"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FunctionSettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FunctionSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Put Function Settings",
+        "tags": [
+          "ai settings"
+        ]
+      }
+    },
+    "/api/v1/ai-settings/keys/{provider}": {
+      "delete": {
+        "operationId": "delete_provider_key_api_v1_ai_settings_keys__provider__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AIProvider"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Delete Provider Key",
+        "tags": [
+          "ai settings"
+        ]
+      },
+      "put": {
+        "operationId": "put_provider_key_api_v1_ai_settings_keys__provider__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AIProvider"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/APIKeyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Put Provider Key",
+        "tags": [
+          "ai settings"
+        ]
+      }
+    },
+    "/api/v1/ai-settings/test-connection/{function}": {
+      "post": {
+        "operationId": "post_test_connection_api_v1_ai_settings_test_connection__function__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "function",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AIFunction"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionTestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Post Test Connection",
+        "tags": [
+          "ai settings"
         ]
       }
     },

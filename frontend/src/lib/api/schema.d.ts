@@ -297,6 +297,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ai Settings */
+        get: operations["get_ai_settings_api_v1_ai_settings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai-settings/functions/{function}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Function Settings */
+        put: operations["put_function_settings_api_v1_ai_settings_functions__function__put"];
+        post?: never;
+        /** Delete Function Settings */
+        delete: operations["delete_function_settings_api_v1_ai_settings_functions__function__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai-settings/keys/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Provider Key */
+        put: operations["put_provider_key_api_v1_ai_settings_keys__provider__put"];
+        post?: never;
+        /** Delete Provider Key */
+        delete: operations["delete_provider_key_api_v1_ai_settings_keys__provider__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai-settings/test-connection/{function}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Test Connection */
+        post: operations["post_test_connection_api_v1_ai_settings_test_connection__function__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/audio/memos": {
         parameters: {
             query?: never;
@@ -1439,6 +1509,35 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AIFunction
+         * @enum {string}
+         */
+        AIFunction: "chat" | "vision" | "summary" | "embedding" | "transcription" | "speech" | "web_search";
+        /**
+         * AIProvider
+         * @enum {string}
+         */
+        AIProvider: "openai" | "openrouter";
+        /** AISettingsOut */
+        AISettingsOut: {
+            /** Functions */
+            functions: {
+                [key: string]: components["schemas"]["FunctionSettingsOut"];
+            };
+            /** Providers */
+            providers: {
+                [key: string]: components["schemas"]["ProviderSettingsOut"];
+            };
+        };
+        /** APIKeyIn */
+        APIKeyIn: {
+            /**
+             * Api Key
+             * Format: password
+             */
+            api_key: string;
+        };
         /** AdminAuditEntryOut */
         AdminAuditEntryOut: {
             /** Action */
@@ -1690,6 +1789,13 @@ export interface components {
             /** Version */
             version: number | null;
         };
+        /** ConnectionTestOut */
+        ConnectionTestOut: {
+            /** Error */
+            error?: ("KEY_NOT_CONFIGURED" | "PROVIDER_NOT_ALLOWED" | "INVALID_API_KEY" | "MODEL_UNAVAILABLE" | "CONNECTION_FAILED") | null;
+            /** Ok */
+            ok: boolean;
+        };
         /** ConsentRequest */
         ConsentRequest: {
             /** Approved */
@@ -1789,6 +1895,25 @@ export interface components {
             name: string;
             /** Parent Id */
             parent_id?: string | null;
+        };
+        /** FunctionSettingsIn */
+        FunctionSettingsIn: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Model */
+            model?: string | null;
+            provider: components["schemas"]["AIProvider"];
+        };
+        /** FunctionSettingsOut */
+        FunctionSettingsOut: {
+            /** Default Model */
+            default_model: string;
+            default_provider: components["schemas"]["AIProvider"];
+            /** Enabled */
+            enabled: boolean | null;
+            /** Model */
+            model: string;
+            provider: components["schemas"]["AIProvider"];
         };
         /** GlobalSearchOut */
         GlobalSearchOut: {
@@ -2084,6 +2209,20 @@ export interface components {
             name?: string | null;
             /** Parent Id */
             parent_id?: string | null;
+        };
+        /** ProviderKeyOut */
+        ProviderKeyOut: {
+            /**
+             * Has Key
+             * @constant
+             */
+            has_key: true;
+            provider: components["schemas"]["AIProvider"];
+        };
+        /** ProviderSettingsOut */
+        ProviderSettingsOut: {
+            /** Has Key */
+            has_key: boolean;
         };
         /** QuotasOut */
         QuotasOut: {
@@ -3243,6 +3382,187 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ai_settings_api_v1_ai_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISettingsOut"];
+                };
+            };
+        };
+    };
+    put_function_settings_api_v1_ai_settings_functions__function__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                function: components["schemas"]["AIFunction"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FunctionSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FunctionSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_function_settings_api_v1_ai_settings_functions__function__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                function: components["schemas"]["AIFunction"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FunctionSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_provider_key_api_v1_ai_settings_keys__provider__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: components["schemas"]["AIProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["APIKeyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderKeyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_provider_key_api_v1_ai_settings_keys__provider__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: components["schemas"]["AIProvider"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_test_connection_api_v1_ai_settings_test_connection__function__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                function: components["schemas"]["AIFunction"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionTestOut"];
                 };
             };
             /** @description Validation Error */
