@@ -1,8 +1,8 @@
 """Add the Stage 1 user-owned Files tree and versions."""
 
 import sqlalchemy as sa
-from alembic import op
 
+from alembic import op
 from app.config import get_settings
 
 revision = "0007"

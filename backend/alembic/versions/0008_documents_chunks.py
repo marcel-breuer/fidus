@@ -1,9 +1,9 @@
 """Add extracted documents and vector/full-text chunks for Files Stage 2."""
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
 
+from alembic import op
 from app.config import get_settings
 
 revision = "0008"
@@ -72,7 +72,13 @@ def upgrade() -> None:
     )
     op.create_index("ix_chunks_user_id", "chunks", ["user_id"])
     op.create_index("ix_chunks_document_id", "chunks", ["document_id"])
-    op.create_index("ix_chunks_embedding_hnsw", "chunks", ["embedding"], postgresql_using="hnsw", postgresql_ops={"embedding": "vector_cosine_ops"})
+    op.create_index(
+        "ix_chunks_embedding_hnsw",
+        "chunks",
+        ["embedding"],
+        postgresql_using="hnsw",
+        postgresql_ops={"embedding": "vector_cosine_ops"},
+    )
     op.create_index("ix_chunks_search", "chunks", ["search"], postgresql_using="gin")
     role = _app_role()
     _secure_table("documents", role)
