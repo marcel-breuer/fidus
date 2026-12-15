@@ -17,7 +17,10 @@ from app.services.indexing import create_pending_document
 from app.storage.base import Storage, StorageTooLarge
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
-ALLOWED_EXTENSIONS = {".txt", ".md", ".markdown", ".pdf", ".docx", ".xlsx", ".csv", ".pptx", ".eml", ".msg"}
+ALLOWED_EXTENSIONS = {
+    ".txt", ".md", ".markdown", ".pdf", ".docx", ".xlsx", ".csv", ".pptx", ".eml", ".msg",
+    ".png", ".jpg", ".jpeg", ".webp",
+}
 
 
 class FilesError(Exception):
@@ -131,8 +134,8 @@ async def upload_file(
             if size_seen > MAX_UPLOAD_BYTES:
                 raise StorageTooLarge
             digest.update(chunk)
-            if len(prefix) < 8:
-                prefix.extend(chunk[: 8 - len(prefix)])
+            if len(prefix) < 12:
+                prefix.extend(chunk[: 12 - len(prefix)])
             if text_decoder is not None:
                 if b"\x00" in chunk:
                     raise FilesError("UNSUPPORTED_TYPE")
@@ -151,6 +154,12 @@ async def upload_file(
         if extension in {".docx", ".xlsx", ".pptx"} and not prefix.startswith(b"PK\x03\x04"):
             raise FilesError("UNSUPPORTED_TYPE")
         if extension == ".msg" and not prefix.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
+            raise FilesError("UNSUPPORTED_TYPE")
+        if extension == ".png" and not prefix.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise FilesError("UNSUPPORTED_TYPE")
+        if extension in {".jpg", ".jpeg"} and not prefix.startswith(b"\xff\xd8\xff"):
+            raise FilesError("UNSUPPORTED_TYPE")
+        if extension == ".webp" and (prefix[:4] != b"RIFF" or prefix[8:12] != b"WEBP"):
             raise FilesError("UNSUPPORTED_TYPE")
         if extension == ".eml" and b":" not in prefix:
             raise FilesError("UNSUPPORTED_TYPE")
@@ -212,6 +221,10 @@ async def upload_file(
                 ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
                 ".eml": "message/rfc822",
                 ".msg": "application/vnd.ms-outlook",
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".webp": "image/webp",
             }[extension],
             sha256=digest.hexdigest(),
         )

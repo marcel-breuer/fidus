@@ -221,5 +221,6 @@ Operations: health endpoints (`/health`, `/api/v1/health`), structured JSON logs
 - Quotas: optional admin-managed per-user monthly chat-token and transcription-minute soft limits, default off; usage is measured on the UTC calendar month.
 
 ## 18. Open points
+- Image files in PNG, JPEG and WebP use a single chat-model call per version for description and visible-text transcription. Inputs are capped at 5 MiB, 8,192 pixels per side and 40 megapixels; generated text is untrusted and follows normal chunking and embedding. Usage tokens count toward the monthly quota, and quota failures remain retryable.
 - Chunking parameters, retrieval defaults and exact model identifiers (decided by tests and current provider documentation).
 - Storage counters.

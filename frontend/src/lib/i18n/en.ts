@@ -211,6 +211,8 @@ export const en = {
 	'files.indexEmptyText': 'No text could be extracted.',
 	'files.indexTooManyPages': 'The PDF has more than 500 pages.',
 	'files.indexCorrupt': 'The file could not be read.',
+	'files.indexImageTooLarge': 'The image exceeds the indexing size or dimension limit.',
+	'files.indexQuotaExceeded': 'The monthly model usage limit was reached. Retry after it resets.',
 	'files.reindex': 'Re-index',
 	'files.searchTitle': 'Search files',
 	'files.searchLabel': 'Search your indexed files',

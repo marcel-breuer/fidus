@@ -213,6 +213,8 @@ export const de: Record<MessageKey, string> = {
 	'files.indexEmptyText': 'Es konnte kein Text extrahiert werden.',
 	'files.indexTooManyPages': 'Die PDF-Datei hat mehr als 500 Seiten.',
 	'files.indexCorrupt': 'Die Datei konnte nicht gelesen werden.',
+	'files.indexImageTooLarge': 'Das Bild überschreitet die Größen- oder Abmessungsgrenze für die Indizierung.',
+	'files.indexQuotaExceeded': 'Das monatliche Nutzungslimit für Modelle wurde erreicht. Versuche es nach dem Zurücksetzen erneut.',
 	'files.reindex': 'Erneut indizieren',
 	'files.searchTitle': 'Dateien durchsuchen',
 	'files.searchLabel': 'Indizierte Dateien durchsuchen',
