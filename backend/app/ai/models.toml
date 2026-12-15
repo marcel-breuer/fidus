@@ -7,6 +7,16 @@ embedding_dimensions = 1536
 transcription = "gpt-transcribe"
 speech = "gpt-realtime-2.1-mini"
 web_search = true
+history_character_cap = 100000
+
+# Context window sizes follow the providers' published model specifications.
+# Unknown or user-selected model IDs use the conservative 8,192-token fallback.
+[context_windows]
+"gpt-6-luna" = 1050000
+"gpt-4o" = 128000
+"gpt-4o-mini" = 128000
+"openai/gpt-4o" = 128000
+"openai/gpt-4o-mini" = 128000
 
 [openrouter]
 chat = "openai/gpt-4o"

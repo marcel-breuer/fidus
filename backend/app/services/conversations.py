@@ -7,7 +7,7 @@ from sqlalchemy import and_, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.db.models import Conversation, Message, User
+from app.db.models import Conversation, ConversationSummary, Message, User
 from app.storage.base import Storage
 
 DEFAULT_TITLE = "New conversation"
@@ -100,6 +100,12 @@ async def delete_conversation(
     now = datetime.now(UTC)
     conversation.deleted_at = now
     conversation.updated_at = now
+    summary = await session.scalar(select(ConversationSummary).where(
+        ConversationSummary.user_id == user.id,
+        ConversationSummary.conversation_id == conversation_id,
+    ))
+    if summary is not None:
+        await session.delete(summary)
     message_rows = await session.scalars(
         select(Message.speech_key).where(
             Message.conversation_id == conversation_id,
