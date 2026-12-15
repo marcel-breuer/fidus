@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { page } from '$app/state';
 	import { createTask, completeTask, deleteTask, formatTaskDate, getTasks, serializeDateTime, updateTask, type Task, type TaskStatus } from '#lib/api/tasks.ts';
 	import { getT } from '#lib/i18n/context.ts';
@@ -24,12 +25,20 @@
 	let loading = $state(true);
 	let saving = $state(false);
 	let error = $state('');
+	let createFocusHandled = false;
+	let titleInput = $state<HTMLInputElement | null>(null);
+	let taskTargetHandled = '';
 
 	async function refresh() {
 		loading = true;
 		error = '';
 		try {
 			items = (await getTasks(filter)).items;
+			const target = page.url.searchParams.get('task');
+			if (target) {
+				await tick();
+				document.getElementById(`task-${target}`)?.scrollIntoView({ block: 'center' });
+			}
 		} catch {
 			error = t('tasks.error');
 		} finally {
@@ -38,6 +47,20 @@
 	}
 
 	$effect(() => { filter; void refresh(); });
+
+	$effect(() => {
+		if (page.url.searchParams.get('create') !== '1' || createFocusHandled) return;
+		createFocusHandled = true;
+		void tick().then(() => titleInput?.focus());
+	});
+
+	$effect(() => {
+		const target = page.url.searchParams.get('task');
+		if (!target || target === taskTargetHandled) return;
+		taskTargetHandled = target;
+		if (filter !== 'all') filter = 'all';
+		void tick().then(() => document.getElementById(`task-${target}`)?.scrollIntoView({ block: 'center' }));
+	});
 
 	async function addTask(event: SubmitEvent) {
 		event.preventDefault();
@@ -93,7 +116,7 @@
 <Card class="gap-4 p-[clamp(1rem,3vw,1.5rem)]">
 	<h1 class="m-0 text-[1.4rem] font-bold">{t('tasks.title')}</h1>
 	<form class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3" onsubmit={addTask}>
-		<div class="grid gap-1.5"><Label for="task-title" class="font-semibold">{t('tasks.taskTitle')}</Label><Input id="task-title" bind:value={title} maxlength={500} required /></div>
+		<div class="grid gap-1.5"><Label for="task-title" class="font-semibold">{t('tasks.taskTitle')}</Label><Input id="task-title" bind:ref={titleInput} bind:value={title} maxlength={500} required /></div>
 		<div class="grid gap-1.5"><Label for="task-due" class="font-semibold">{t('tasks.dueAt')}</Label><Input id="task-due" type="datetime-local" bind:value={dueAt} /></div>
 		<div class="grid gap-1.5"><Label for="task-remind" class="font-semibold">{t('tasks.remindAt')}</Label><Input id="task-remind" type="datetime-local" bind:value={remindAt} /></div>
 		<div class="grid gap-1.5"><Label for="task-notes" class="font-semibold">{t('tasks.notes')}</Label><Textarea id="task-notes" bind:value={notes} rows={3} class="resize-y" /></div>
@@ -112,7 +135,7 @@
 	{:else}
 		<ul class="m-0 grid list-none gap-3 p-0">
 			{#each items as task (task.id)}
-				<li class="glass-inset grid gap-2.5 rounded-xl p-4">
+				<li id={`task-${task.id}`} class="glass-inset grid gap-2.5 rounded-xl p-4">
 					<div class="flex min-h-11 items-center gap-2.5 font-semibold">
 						<Checkbox id={`task-${task.id}`} checked={Boolean(task.done_at)} onCheckedChange={() => toggleTask(task)} />
 						<Label for={`task-${task.id}`} class={`font-semibold [overflow-wrap:anywhere] ${task.done_at ? 'text-muted-foreground line-through' : ''}`}>{task.title}</Label>

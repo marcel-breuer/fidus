@@ -82,6 +82,13 @@
 	let recordingBytes = 0;
 	let recordingExceededLimit = false;
 	let initialId = untrack(() => conversationId);
+	let dictationRequestHandled = false;
+
+	$effect(() => {
+		if (page.url.searchParams.get('dictate') !== '1' || dictationRequestHandled) return;
+		dictationRequestHandled = true;
+		void tick().then(() => startDictation());
+	});
 
 	onMount(() => {
 		try {

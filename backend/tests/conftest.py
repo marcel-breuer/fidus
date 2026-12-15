@@ -39,6 +39,7 @@ os.environ["APP_URL"] = "http://localhost:8080"
 from app.ai.deps import (  # noqa: E402
     get_chat_provider,
     get_embedding_provider,
+    get_optional_embedding_provider,
     get_speech_provider,
     get_transcription_provider,
     get_web_search_provider,
@@ -192,6 +193,7 @@ async def client(
     app.dependency_overrides[get_redis] = lambda: rate_limit_store  # type: ignore[assignment]
     app.dependency_overrides[get_chat_provider] = lambda: chat_provider
     app.dependency_overrides[get_embedding_provider] = lambda: KeywordEmbeddingProvider()
+    app.dependency_overrides[get_optional_embedding_provider] = lambda: KeywordEmbeddingProvider()
     app.dependency_overrides[get_web_search_provider] = lambda: web_search
     app.dependency_overrides[get_storage] = lambda: memory_storage
     app.dependency_overrides[get_speech_provider] = lambda: speech_provider

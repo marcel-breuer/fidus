@@ -30,6 +30,8 @@ Implemented: Docker Compose stack, authentication with registration modes and si
 
 Scheduled assistant routines (`#110`) are an independent module with owner-scoped schedules and run history, local-time daily/weekly/weekdays schedules, optional five-field cron expressions, editable templates, and per-routine web-search settings. Scheduled and manual runs open a new chat conversation through the shared chat service, so the owner's master prompt, available tools, write policy, usage counters and quotas apply. Pending writes remain in the conversation for approval. Completed runs are linked from the routines page and delivered in a dismissible in-app banner.
 
+The command palette (`#138`) opens with Cmd+K or Ctrl+K on authenticated pages. Its localized action registry lists enabled module pages and actions, and its debounced global search returns owner-scoped file, Knowledge, conversation and task matches. Knowledge page content is embedded for the query when embeddings are configured; without an embedder, title matches remain available. The search API is rate limited and returns bounded snippets, never complete file content.
+
 ## MVP scope
 
 ### Chat module
