@@ -2,7 +2,7 @@ import json
 from collections.abc import AsyncIterator
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -11,12 +11,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.deps import (
     get_chat_provider,
     get_embedding_provider,
+    get_optional_vision_provider,
     get_speech_provider,
     get_transcription_provider,
-    get_vision_provider,
     get_web_search_provider,
 )
-from app.ai.providers import ChatProvider, EmbeddingProvider, SpeechProvider, TranscriptionProvider, WebSearchProvider
+from app.ai.providers import (
+    ChatProvider,
+    EmbeddingProvider,
+    ProviderUnavailable,
+    SpeechProvider,
+    TranscriptionProvider,
+    WebSearchProvider,
+)
 from app.api.deps import get_user_scoped_session
 from app.auth.manager import current_active_user
 from app.auth.rate_limit import enforce_user_rate_limit
@@ -189,11 +196,12 @@ async def _chat_events(
 async def stream_message(
     conversation_id: str,
     body: ChatMessageCreate,
+    request: Request,
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
     provider: ChatProvider = Depends(get_chat_provider),
     embedder: EmbeddingProvider = Depends(get_embedding_provider),
-    vision_provider: ChatProvider = Depends(get_vision_provider),
+    vision_provider: ChatProvider | None = Depends(get_optional_vision_provider),
     web_search: WebSearchProvider | None = Depends(get_web_search_provider),
     storage: Storage = Depends(get_storage),
 ) -> StreamingResponse:
@@ -206,6 +214,7 @@ async def stream_message(
         user, conversation_id, body.content, provider, embedder=embedder, vision_provider=vision_provider,
         web_search=web_search, storage=storage,
         attachment_ids=body.attachment_ids,
+        vision_provider_error=getattr(request.state, "vision_provider_error", None),
     )
     try:
         initial = await events.__anext__()
@@ -218,6 +227,9 @@ async def stream_message(
     except chat_service.NotFound as exc:
         await events.aclose()
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND") from exc
+    except ProviderUnavailable as exc:
+        await events.aclose()
+        raise HTTPException(status_code=503, detail=exc.code) from exc
     return StreamingResponse(
         _chat_events(initial, events),
         media_type="text/event-stream",
@@ -342,11 +354,12 @@ async def post_message_speech(
 async def continue_after_action(
     conversation_id: str,
     action_id: str,
+    request: Request,
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
     provider: ChatProvider = Depends(get_chat_provider),
     embedder: EmbeddingProvider = Depends(get_embedding_provider),
-    vision_provider: ChatProvider = Depends(get_vision_provider),
+    vision_provider: ChatProvider | None = Depends(get_optional_vision_provider),
     web_search: WebSearchProvider | None = Depends(get_web_search_provider),
     storage: Storage = Depends(get_storage),
 ) -> StreamingResponse:
@@ -369,6 +382,7 @@ async def continue_after_action(
         vision_provider=vision_provider,
         storage=storage, decision_notice=notice, knowledge_notice=knowledge_notice,
         knowledge_filed_notice=filing_notice,
+        vision_provider_error=getattr(request.state, "vision_provider_error", None),
     )
     try:
         initial = await events.__anext__()
@@ -381,6 +395,9 @@ async def continue_after_action(
     except chat_service.NotFound as exc:
         await events.aclose()
         raise HTTPException(status_code=404, detail="CONVERSATION_NOT_FOUND") from exc
+    except ProviderUnavailable as exc:
+        await events.aclose()
+        raise HTTPException(status_code=503, detail=exc.code) from exc
     return StreamingResponse(
         _chat_events(initial, events), media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

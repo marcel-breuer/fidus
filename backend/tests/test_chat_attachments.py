@@ -4,6 +4,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from app.ai.deps import get_optional_vision_provider
 from app.ai.fakes import FakeChatProvider, KeywordEmbeddingProvider, SequencedChatProvider
 from app.ai.providers import Completed, TextDelta, ToolCall, Usage
 from app.db.models import AuditLog, Document, MessageAttachment, Node
@@ -149,6 +150,55 @@ async def test_image_attachment_uses_provider_image_input(
     assert chat_provider.requests[-1].messages[-1].image_data_urls == [
         "data:image/png;base64," + __import__("base64").b64encode(image).decode("ascii")
     ]
+
+
+async def test_chat_without_images_does_not_require_vision_provider(
+    client: httpx.AsyncClient, chat_provider: FakeChatProvider,
+) -> None:
+    await _sign_in(client, "vision-unavailable-chat@example.com")
+    assert (await client.put("/api/v1/admin/ai-settings", json={
+        "allow_user_ai_keys": True, "allow_server_key_fallback": False,
+    })).status_code == 200
+    assert (await client.put("/api/v1/ai-settings/functions/vision", json={
+        "provider": "openrouter", "model": "openai/gpt-4o",
+    })).status_code == 200
+    client._transport.app.dependency_overrides.pop(get_optional_vision_provider)  # type: ignore[attr-defined]
+    conversation_id = await _conversation(client)
+
+    response = await client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/stream", json={"content": "Hello"}
+    )
+
+    assert response.status_code == 200
+    assert _events(response.text)["delta"] == {"text": "Done."}
+    assert len(chat_provider.requests) == 1
+
+
+async def test_chat_with_images_returns_typed_error_without_vision_provider(
+    client: httpx.AsyncClient,
+) -> None:
+    await _sign_in(client, "vision-unavailable-image@example.com")
+    assert (await client.put("/api/v1/admin/ai-settings", json={
+        "allow_user_ai_keys": True, "allow_server_key_fallback": False,
+    })).status_code == 200
+    assert (await client.put("/api/v1/ai-settings/functions/vision", json={
+        "provider": "openrouter", "model": "openai/gpt-4o",
+    })).status_code == 200
+    client._transport.app.dependency_overrides.pop(get_optional_vision_provider)  # type: ignore[attr-defined]
+    conversation_id = await _conversation(client)
+    upload = await client.post(
+        f"/api/v1/conversations/{conversation_id}/attachments",
+        files={"file": ("diagram.png", b"\x89PNG\r\n\x1a\nimage bytes", "image/png")},
+    )
+    assert upload.status_code == 201
+
+    response = await client.post(
+        f"/api/v1/conversations/{conversation_id}/messages/stream",
+        json={"content": "Describe this", "attachment_ids": [upload.json()["id"]]},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "USER_KEY_REQUIRED"
 
 
 async def test_attachment_upload_enforces_the_per_file_size_limit(client: httpx.AsyncClient) -> None:

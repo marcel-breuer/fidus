@@ -8,6 +8,10 @@ class ProviderUnavailable(Exception):
 
     code = "AI_PROVIDER_NOT_AVAILABLE"
 
+    def __init__(self, code: str | None = None) -> None:
+        self.code = code or type(self).code
+        super().__init__(self.code)
+
 
 class UserKeyRequired(ProviderUnavailable):
     """The owner must add a provider key because instance fallback is disabled."""

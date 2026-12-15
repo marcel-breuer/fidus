@@ -16,6 +16,7 @@ from app.ai.providers import (
     Completed,
     EmbeddingProvider,
     ProviderCapabilityError,
+    ProviderUnavailable,
     TextDelta,
     ToolCall,
     WebSearchProvider,
@@ -182,6 +183,7 @@ async def run_chat_turn(
     decision_notice: str | None = None,
     knowledge_notice: dict[str, str | int] | None = None,
     knowledge_filed_notice: dict[str, object] | None = None,
+    vision_provider_error: str | None = None,
 ) -> AsyncIterator[ChatStreamEvent]:
     current_time = now or datetime.now(UTC)
     action_knowledge_notice = knowledge_notice
@@ -216,6 +218,9 @@ async def run_chat_turn(
             created_at=stored.created_at,
             attachments=attachment_sources,
         ) if stored is not None else ContextReady()
+
+    if image_data_urls and vision_provider is None:
+        raise ProviderUnavailable(vision_provider_error)
 
     yield user_message
 

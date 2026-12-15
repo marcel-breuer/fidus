@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.provider_factory import ProviderUnavailable, close_provider, resolve_provider
@@ -39,12 +39,21 @@ async def get_chat_provider(
         yield provider  # type: ignore[misc]
 
 
-async def get_vision_provider(
+async def get_optional_vision_provider(
+    request: Request,
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
-) -> AsyncIterator[ChatProvider]:
-    async for provider in _provider(AIFunction.VISION, user, session):
-        yield provider  # type: ignore[misc]
+) -> AsyncIterator[ChatProvider | None]:
+    try:
+        provider = await resolve_provider(session, user, AIFunction.VISION)
+    except ProviderUnavailable as exc:
+        request.state.vision_provider_error = exc.code
+        yield None
+        return
+    try:
+        yield provider
+    finally:
+        await close_provider(provider)
 
 
 async def get_summary_provider(

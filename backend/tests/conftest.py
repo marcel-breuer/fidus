@@ -40,9 +40,9 @@ from app.ai.deps import (  # noqa: E402
     get_chat_provider,
     get_embedding_provider,
     get_optional_embedding_provider,
+    get_optional_vision_provider,
     get_speech_provider,
     get_transcription_provider,
-    get_vision_provider,
     get_web_search_provider,
 )
 from app.ai.fakes import (  # noqa: E402
@@ -211,9 +211,7 @@ async def client(
     app = create_app()
     app.dependency_overrides[get_redis] = lambda: rate_limit_store  # type: ignore[assignment]
     app.dependency_overrides[get_chat_provider] = lambda: chat_provider
-    app.dependency_overrides[get_vision_provider] = lambda: chat_provider
-    app.dependency_overrides[get_vision_provider] = lambda: chat_provider
-    app.dependency_overrides[get_vision_provider] = lambda: chat_provider
+    app.dependency_overrides[get_optional_vision_provider] = lambda: chat_provider
     app.dependency_overrides[get_embedding_provider] = lambda: KeywordEmbeddingProvider()
     app.dependency_overrides[get_optional_embedding_provider] = lambda: KeywordEmbeddingProvider()
     app.dependency_overrides[get_web_search_provider] = lambda: web_search
