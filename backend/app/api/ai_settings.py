@@ -15,12 +15,21 @@ from app.services import ai_settings
 router = APIRouter(tags=["ai settings"])
 
 
+class EmbeddingReindexOut(BaseModel):
+    status: Literal["queued", "running", "completed", "failed"]
+    processed_chunks: int
+    total_chunks: int
+    error_code: str | None
+
+
 class FunctionSettingsOut(BaseModel):
     provider: AIProvider
     model: str
     default_provider: AIProvider
     default_model: str
     enabled: bool | None
+    allowed_providers: list[AIProvider]
+    reindex: EmbeddingReindexOut | None = None
 
 
 class ProviderSettingsOut(BaseModel):
@@ -53,7 +62,7 @@ class ConnectionTestOut(BaseModel):
     ok: bool
     error: Literal[
         "KEY_NOT_CONFIGURED", "USER_KEY_REQUIRED", "PROVIDER_NOT_ALLOWED",
-        "INVALID_API_KEY", "MODEL_UNAVAILABLE", "CONNECTION_FAILED"
+        "INVALID_API_KEY", "MODEL_UNAVAILABLE", "CONNECTION_FAILED", "INVALID_EMBEDDING_DIMENSIONS"
     ] | None = None
 
 
@@ -79,11 +88,15 @@ async def put_function_settings(
     body: FunctionSettingsIn,
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
+    tester: ai_settings.ConnectionTester = Depends(get_connection_tester),
 ) -> FunctionSettingsOut:
     try:
-        await ai_settings.update_function(
-            session, user, function, body.provider, body.model, body.enabled
-        )
+        if function is AIFunction.EMBEDDING:
+            await ai_settings.update_embedding_function(session, user, body.provider, body.model, tester)
+        else:
+            await ai_settings.update_function(
+                session, user, function, body.provider, body.model, body.enabled
+            )
         result = await ai_settings.get_settings_for_user(session, user)
     except ai_settings.InvalidAISetting as exc:
         raise _invalid_setting(exc) from exc
@@ -95,8 +108,15 @@ async def delete_function_settings(
     function: AIFunction,
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
+    tester: ai_settings.ConnectionTester = Depends(get_connection_tester),
 ) -> FunctionSettingsOut:
-    await ai_settings.reset_function(session, user, function)
+    try:
+        if function is AIFunction.EMBEDDING:
+            await ai_settings.reset_embedding_function(session, user, tester)
+        else:
+            await ai_settings.reset_function(session, user, function)
+    except ai_settings.InvalidAISetting as exc:
+        raise _invalid_setting(exc) from exc
     result = await ai_settings.get_settings_for_user(session, user)
     return FunctionSettingsOut(**result["functions"][function.value])  # type: ignore[index,arg-type]
 

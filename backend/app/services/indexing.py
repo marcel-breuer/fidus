@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.config import get_model_config
 from app.ai.providers import ChatMessage, ChatProvider, ChatRequest, Completed, EmbeddingProvider, TextDelta
-from app.db.models import Chunk, Document, FileVersion, Node, User
+from app.db.models import AIFunction, Chunk, Document, FileVersion, Node, User
 from app.db.session import user_session
 from app.services import usage
 from app.services.extraction import ExtractionError, chunk_text, extract_pptx_slides, extract_text
@@ -165,44 +165,66 @@ async def index_document(
         await mark_document_failed(user_id, document_id, "INDEXING_FAILED")
         return
 
+    stale_provider = False
     async with user_session(user_id) as session:
         document = await session.scalar(
             select(Document).where(Document.id == document_id, Document.user_id == user_id)
         )
         if document is None or document.version_id != version_id:
             return
-        await session.execute(delete(Chunk).where(Chunk.document_id == document.id, Chunk.user_id == user_id))
-        # A new version invalidates prior content immediately after the new index is ready.
-        if node_id:
-            latest_version = await session.scalar(
-                select(FileVersion.id)
-                .where(FileVersion.node_id == node_id, FileVersion.user_id == user_id)
-                .order_by(FileVersion.version.desc())
-                .limit(1)
-            )
-            if latest_version == version_id:
-                stale_ids = select(Document.id).where(
-                    Document.node_id == node_id,
-                    Document.user_id == user_id,
-                    Document.id != document.id,
+        from app.services.embedding_reindex import lock_active_model
+
+        if not await lock_active_model(
+            session, user_id, getattr(embedder, "provider", None), getattr(embedder, "model", None)
+        ):
+            stale_provider = True
+        else:
+            await session.execute(delete(Chunk).where(Chunk.document_id == document.id, Chunk.user_id == user_id))
+            # A new version invalidates prior content immediately after the new index is ready.
+            if node_id:
+                latest_version = await session.scalar(
+                    select(FileVersion.id)
+                    .where(FileVersion.node_id == node_id, FileVersion.user_id == user_id)
+                    .order_by(FileVersion.version.desc())
+                    .limit(1)
                 )
-                await session.execute(delete(Chunk).where(Chunk.document_id.in_(stale_ids), Chunk.user_id == user_id))
-        session.add_all(
-            Chunk(
-                user_id=user_id,
-                document_id=document.id,
-                position=position,
-                source_position=source_positions[position],
-                content=piece,
-                embedding=vector,
+                if latest_version == version_id:
+                    stale_ids = select(Document.id).where(
+                        Document.node_id == node_id,
+                        Document.user_id == user_id,
+                        Document.id != document.id,
+                    )
+                    await session.execute(delete(Chunk).where(
+                        Chunk.document_id.in_(stale_ids), Chunk.user_id == user_id
+                    ))
+            session.add_all(
+                Chunk(
+                    user_id=user_id,
+                    document_id=document.id,
+                    position=position,
+                    source_position=source_positions[position],
+                    content=piece,
+                    embedding=vector,
+                )
+                for position, (piece, vector) in enumerate(zip(pieces, embeddings, strict=True))
             )
-            for position, (piece, vector) in enumerate(zip(pieces, embeddings, strict=True))
-        )
-        document.content = extracted
-        document.status = "ready"
-        document.error_code = None
-        document.chunk_count = len(pieces)
-        await usage.add(session, user_id, {usage.EMBEDDING_CHUNKS: len(pieces)})
+            document.content = extracted
+            document.status = "ready"
+            document.error_code = None
+            document.chunk_count = len(pieces)
+            await usage.add(session, user_id, {usage.EMBEDDING_CHUNKS: len(pieces)})
+    if stale_provider:
+        from app.ai.provider_factory import close_provider, resolve_provider
+
+        async with user_session(user_id) as session:
+            user = await session.get(User, user_id)
+            if user is None:
+                return
+            fresh_embedder = await resolve_provider(session, user, AIFunction.EMBEDDING)
+        try:
+            await index_document(user_id, document_id, storage, fresh_embedder, chat_provider)
+        finally:
+            await close_provider(fresh_embedder)
 
 
 def _image_dimensions(mime_type: str, content: bytes) -> tuple[int, int]:
@@ -264,6 +286,7 @@ async def retry_latest_document(session: AsyncSession, user: User, node_id: str)
 
 async def index_document_text(user_id: str, document_id: str, embedder: EmbeddingProvider) -> None:
     """Chunk, embed and store the text already held by a document (memo transcripts)."""
+    stale_provider = False
     async with user_session(user_id) as session:
         document = await session.scalar(
             select(Document).where(Document.id == document_id, Document.user_id == user_id)
@@ -289,12 +312,31 @@ async def index_document_text(user_id: str, document_id: str, embedder: Embeddin
         )
         if document is None:
             return
-        await session.execute(delete(Chunk).where(Chunk.document_id == document.id, Chunk.user_id == user_id))
-        session.add_all(
-            Chunk(user_id=user_id, document_id=document.id, position=position, content=piece, embedding=vector)
-            for position, (piece, vector) in enumerate(zip(pieces, embeddings, strict=True))
-        )
-        document.status = "ready"
-        document.error_code = None
-        document.chunk_count = len(pieces)
-        await usage.add(session, user_id, {usage.EMBEDDING_CHUNKS: len(pieces)})
+        from app.services.embedding_reindex import lock_active_model
+
+        if not await lock_active_model(
+            session, user_id, getattr(embedder, "provider", None), getattr(embedder, "model", None)
+        ):
+            stale_provider = True
+        else:
+            await session.execute(delete(Chunk).where(Chunk.document_id == document.id, Chunk.user_id == user_id))
+            session.add_all(
+                Chunk(user_id=user_id, document_id=document.id, position=position, content=piece, embedding=vector)
+                for position, (piece, vector) in enumerate(zip(pieces, embeddings, strict=True))
+            )
+            document.status = "ready"
+            document.error_code = None
+            document.chunk_count = len(pieces)
+            await usage.add(session, user_id, {usage.EMBEDDING_CHUNKS: len(pieces)})
+    if stale_provider:
+        from app.ai.provider_factory import close_provider, resolve_provider
+
+        async with user_session(user_id) as session:
+            user = await session.get(User, user_id)
+            if user is None:
+                return
+            fresh_embedder = await resolve_provider(session, user, AIFunction.EMBEDDING)
+        try:
+            await index_document_text(user_id, document_id, fresh_embedder)
+        finally:
+            await close_provider(fresh_embedder)

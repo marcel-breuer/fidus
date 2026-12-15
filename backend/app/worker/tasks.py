@@ -6,14 +6,23 @@ from typing import Protocol
 
 from fastapi import HTTPException
 from redis.asyncio import Redis
-from sqlalchemy import func, select, text
+from sqlalchemy import exists, func, select, text
+from sqlalchemy.dialects.postgresql import insert
 
 from app.ai.provider_factory import ProviderUnavailable, close_provider, resolve_provider
 from app.ai.providers import ChatProvider, EmbeddingProvider, WebSearchProvider
 from app.auth.rate_limit import RateLimitStore
 from app.config import get_settings
 from app.db.base import new_id
-from app.db.models import AIFunction, Memo, Task, User
+from app.db.models import (
+    AIFunction,
+    Chunk,
+    EmbeddingReindexChunk,
+    Memo,
+    Task,
+    User,
+    UserEmbeddingIndex,
+)
 from app.db.session import get_sessionmaker, system_session, user_session
 from app.services.audio import enqueue_memo
 from app.services.indexing import index_document, mark_document_failed
@@ -91,6 +100,183 @@ async def process_index_document(
     finally:
         for provider in resolved:
             await close_provider(provider)
+
+
+@broker.task(task_name="embeddings.reindex_user")
+async def reindex_user_embeddings(user_id: str) -> None:
+    await process_embedding_reindex(user_id)
+
+
+async def process_embedding_reindex(user_id: str) -> None:
+    """Build replacement vectors in private staging rows, then switch them atomically."""
+    from app.auth.rate_limit import enforce_user_rate_limit_for
+    from app.services import embedding_reindex, usage
+
+    async with user_session(user_id) as session:
+        state = await session.scalar(
+            select(UserEmbeddingIndex).where(UserEmbeddingIndex.user_id == user_id).with_for_update()
+        )
+        if state is None or state.status != "queued" or state.target_provider is None or not state.target_model:
+            return
+        user = await session.get(User, user_id)
+        if user is None:
+            return
+        target_provider, target_model = state.target_provider, state.target_model
+        state.status = "running"
+        state.retry_count += 1
+        state.error_code = None
+        state.total_chunks = int(await session.scalar(
+            select(func.count()).select_from(Chunk).where(Chunk.user_id == user_id)
+        ) or 0)
+        state.processed_chunks = int(await session.scalar(
+            select(func.count()).select_from(EmbeddingReindexChunk).where(
+                EmbeddingReindexChunk.user_id == user_id
+            )
+        ) or 0)
+
+    provider = None
+    redis = Redis.from_url(get_settings().redis_url)
+    try:
+        async with user_session(user_id) as session:
+            user = await session.get(User, user_id)
+            if user is None:
+                return
+            provider = await resolve_provider(
+                session, user, AIFunction.EMBEDDING,
+                embedding_override=(target_provider, target_model),
+            )
+
+        while True:
+            async with user_session(user_id) as session:
+                state = await session.get(UserEmbeddingIndex, user_id)
+                if (
+                    state is None or state.status != "running"
+                    or (state.target_provider, state.target_model) != (target_provider, target_model)
+                ):
+                    return
+                batch = list((await session.execute(
+                    select(Chunk.id, Chunk.content)
+                    .where(
+                        Chunk.user_id == user_id,
+                        ~exists(select(EmbeddingReindexChunk.chunk_id).where(
+                            EmbeddingReindexChunk.user_id == user_id,
+                            EmbeddingReindexChunk.chunk_id == Chunk.id,
+                        )),
+                    )
+                    .order_by(Chunk.id)
+                    .limit(64)
+                )).all())
+                user = await session.get(User, user_id)
+            if not batch:
+                break
+            assert user is not None
+            await enforce_user_rate_limit_for(user, "embedding_reindex", redis)
+            async with user_session(user_id) as session:
+                await usage.enforce_quota(
+                    session, user_id, "tokens",
+                    quota_required=getattr(provider, "uses_server_key", True),
+                )
+            vectors = await provider.embed([content for _, content in batch])
+            if len(vectors) != len(batch) or any(len(vector) != 1536 for vector in vectors):
+                raise ValueError("INVALID_EMBEDDING_DIMENSIONS")
+            statement = insert(EmbeddingReindexChunk).values([
+                {"user_id": user_id, "chunk_id": chunk_id, "embedding": vector}
+                for (chunk_id, _), vector in zip(batch, vectors, strict=True)
+            ])
+            async with user_session(user_id) as session:
+                state = await session.scalar(
+                    select(UserEmbeddingIndex).where(
+                        UserEmbeddingIndex.user_id == user_id
+                    ).with_for_update()
+                )
+                if (
+                    state is None or state.status != "running"
+                    or (state.target_provider, state.target_model) != (target_provider, target_model)
+                ):
+                    return
+                await session.execute(statement.on_conflict_do_update(
+                    index_elements=["user_id", "chunk_id"],
+                    set_={"embedding": statement.excluded.embedding},
+                ))
+                state = await session.get(UserEmbeddingIndex, user_id)
+                if state is not None:
+                    state.processed_chunks = int(await session.scalar(
+                        select(func.count()).select_from(EmbeddingReindexChunk).where(
+                            EmbeddingReindexChunk.user_id == user_id
+                        )
+                    ) or 0)
+                await usage.add(session, user_id, {
+                    usage.EMBEDDING_CHUNKS: len(batch),
+                    usage.INPUT_TOKENS: int(getattr(provider, "last_input_tokens", 0) or 0),
+                })
+
+        retry = False
+        async with user_session(user_id) as session:
+            switched = await embedding_reindex.switch_staged_embeddings(
+                session, user_id, target_provider, target_model
+            )
+            state = await session.get(UserEmbeddingIndex, user_id)
+            retry = not switched and state is not None and state.status == "queued"
+        if retry:
+            await embedding_reindex.enqueue_reindex(user_id)
+    except Exception as exc:
+        if isinstance(exc, usage.QuotaExceeded):
+            error_code = "QUOTA_EXCEEDED"
+        elif isinstance(exc, ProviderUnavailable):
+            error_code = (
+                "USER_KEY_REQUIRED"
+                if getattr(exc, "code", "") == "USER_KEY_REQUIRED"
+                else "KEY_NOT_CONFIGURED"
+            )
+        elif isinstance(exc, ValueError) and str(exc) == "INVALID_EMBEDDING_DIMENSIONS":
+            error_code = "INVALID_EMBEDDING_DIMENSIONS"
+        else:
+            error_code = "REINDEX_FAILED"
+        logger.warning("Embedding reindex attempt failed", extra={"user_id": user_id, "error_code": error_code})
+        async with user_session(user_id) as session:
+            state = await session.scalar(
+                select(UserEmbeddingIndex).where(UserEmbeddingIndex.user_id == user_id).with_for_update()
+            )
+            if state is not None and state.status == "running":
+                state.status = "failed"
+                state.error_code = error_code
+    finally:
+        if provider is not None:
+            await close_provider(provider)
+        await redis.aclose()
+
+
+@broker.task(task_name="embeddings.recover_reindexes", schedule=[{"cron": "*/5 * * * *"}])
+async def recover_embedding_reindexes(now: datetime | None = None) -> int:
+    from app.services.embedding_reindex import MAX_REINDEX_ATTEMPTS, enqueue_reindex
+
+    current = now or datetime.now(UTC)
+    cutoff = current - timedelta(minutes=5)
+    async with system_session() as session:
+        user_ids = list(await session.scalars(select(User.id)))
+    requeued: list[str] = []
+    for user_id in user_ids:
+        async with user_session(user_id) as session:
+            state = await session.scalar(
+                select(UserEmbeddingIndex).where(UserEmbeddingIndex.user_id == user_id).with_for_update()
+            )
+            if state is None or state.updated_at >= cutoff:
+                continue
+            recoverable = state.status == "queued" or (
+                state.status in {"running", "failed"} and state.retry_count < MAX_REINDEX_ATTEMPTS
+            )
+            if recoverable:
+                state.status = "queued"
+                state.error_code = None
+                state.updated_at = current
+                requeued.append(user_id)
+            elif state.status == "running":
+                state.status = "failed"
+                state.error_code = "REINDEX_FAILED"
+                state.updated_at = current
+    for user_id in requeued:
+        await enqueue_reindex(user_id)
+    return len(requeued)
 
 
 @broker.task(task_name="audio.transcribe_memo")

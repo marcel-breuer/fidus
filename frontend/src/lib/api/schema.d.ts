@@ -1828,7 +1828,7 @@ export interface components {
         /** ConnectionTestOut */
         ConnectionTestOut: {
             /** Error */
-            error?: ("KEY_NOT_CONFIGURED" | "USER_KEY_REQUIRED" | "PROVIDER_NOT_ALLOWED" | "INVALID_API_KEY" | "MODEL_UNAVAILABLE" | "CONNECTION_FAILED") | null;
+            error?: ("KEY_NOT_CONFIGURED" | "USER_KEY_REQUIRED" | "PROVIDER_NOT_ALLOWED" | "INVALID_API_KEY" | "MODEL_UNAVAILABLE" | "CONNECTION_FAILED" | "INVALID_EMBEDDING_DIMENSIONS") | null;
             /** Ok */
             ok: boolean;
         };
@@ -1918,6 +1918,20 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** EmbeddingReindexOut */
+        EmbeddingReindexOut: {
+            /** Error Code */
+            error_code: string | null;
+            /** Processed Chunks */
+            processed_chunks: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "completed" | "failed";
+            /** Total Chunks */
+            total_chunks: number;
+        };
         /** ErrorModel */
         ErrorModel: {
             /** Detail */
@@ -1942,6 +1956,8 @@ export interface components {
         };
         /** FunctionSettingsOut */
         FunctionSettingsOut: {
+            /** Allowed Providers */
+            allowed_providers: components["schemas"]["AIProvider"][];
             /** Default Model */
             default_model: string;
             default_provider: components["schemas"]["AIProvider"];
@@ -1950,6 +1966,7 @@ export interface components {
             /** Model */
             model: string;
             provider: components["schemas"]["AIProvider"];
+            reindex?: components["schemas"]["EmbeddingReindexOut"] | null;
         };
         /** GlobalSearchOut */
         GlobalSearchOut: {

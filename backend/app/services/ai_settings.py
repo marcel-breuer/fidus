@@ -38,7 +38,7 @@ class InvalidAISetting(ValueError):
 
 
 class ConnectionTester(Protocol):
-    async def test(self, provider: AIProvider, function: AIFunction, model: str, client: Any) -> None: ...
+    async def test(self, provider: AIProvider, function: AIFunction, model: str, client: Any) -> int | None: ...
 
 
 class DefaultConnectionTester:
@@ -68,7 +68,13 @@ class DefaultConnectionTester:
                 max_tokens=1,
             )
         elif function is AIFunction.EMBEDDING:
-            await client.embeddings.create(model=model, input=["test"])
+            arguments: dict[str, Any] = {"model": model, "input": ["test"]}
+            if provider is AIProvider.OPENAI:
+                arguments["dimensions"] = get_model_config().embedding_dimensions
+            response = await client.embeddings.create(**arguments)
+            if len(response.data) != 1 or len(response.data[0].embedding) != 1536:
+                raise InvalidAISetting("INVALID_EMBEDDING_DIMENSIONS")
+            return len(response.data[0].embedding)
         elif function is AIFunction.TRANSCRIPTION:
             audio = io.BytesIO()
             with wave.open(audio, "wb") as sample:
@@ -167,7 +173,13 @@ async def get_settings_for_user(session: AsyncSession, user: User) -> dict[str, 
             "default_provider": AIProvider.OPENAI.value,
             "default_model": default_model,
             "enabled": enabled,
+            "allowed_providers": [provider.value for provider in sorted(
+                ALLOWED_PROVIDERS[function], key=lambda item: item.value
+            )],
         }
+    from app.services.embedding_reindex import progress as embedding_progress
+
+    functions[AIFunction.EMBEDDING.value]["reindex"] = await embedding_progress(session, user)
     key_settings = await instance_settings.get_ai_key_settings(session)
     return {
         "functions": functions,
@@ -219,7 +231,86 @@ async def update_function(
     await session.flush()
 
 
+async def update_embedding_function(
+    session: AsyncSession,
+    user: User,
+    provider: AIProvider,
+    model: str | None,
+    tester: ConnectionTester,
+) -> None:
+    """Validate a candidate before persisting it, then queue an owner-only reindex."""
+    if provider not in ALLOWED_PROVIDERS[AIFunction.EMBEDDING]:
+        raise InvalidAISetting("PROVIDER_NOT_ALLOWED")
+    _validate_model(provider, model)
+    from app.ai.provider_factory import close_provider, resolve_provider
+    from app.services import embedding_reindex, usage
+
+    target_model = model or embedding_reindex.default_embedding_model(provider)
+    try:
+        candidate = await resolve_provider(
+            session, user, AIFunction.EMBEDDING, embedding_override=(provider, target_model)
+        )
+    except ProviderUnavailable as exc:
+        raise InvalidAISetting(
+            "USER_KEY_REQUIRED" if isinstance(exc, UserKeyRequired) else "KEY_NOT_CONFIGURED"
+        ) from exc
+    try:
+        await usage.enforce_quota(
+            session, user.id, "tokens", quota_required=getattr(candidate, "uses_server_key", True)
+        )
+        dimensions = await tester.test(provider, AIFunction.EMBEDDING, target_model, candidate.client)
+        if dimensions is not None and dimensions != 1536:
+            raise InvalidAISetting("INVALID_EMBEDDING_DIMENSIONS")
+        await usage.add(session, user.id, {usage.INPUT_TOKENS: int(getattr(candidate, "last_input_tokens", 0) or 0)})
+    except InvalidAISetting:
+        raise
+    except usage.QuotaExceeded as exc:
+        raise InvalidAISetting("QUOTA_EXCEEDED") from exc
+    except Exception as exc:
+        status = getattr(exc, "status_code", None)
+        code = "INVALID_API_KEY" if status in {401, 403} else (
+            "MODEL_UNAVAILABLE" if status == 404 else "CONNECTION_FAILED"
+        )
+        raise InvalidAISetting(code) from None
+    finally:
+        await close_provider(candidate)
+
+    state = await embedding_reindex.get_index_state(session, user)
+    if state is None:
+        active_provider, active_model = await embedding_reindex.effective_saved_model(session, user)
+        active_target = (active_provider, active_model)
+    else:
+        active_target = (state.active_provider, state.active_model)
+    if active_target != (provider, target_model) or state is not None:
+        await embedding_reindex.schedule_reindex(session, user, provider, target_model)
+    await update_function(session, user, AIFunction.EMBEDDING, provider, model)
+
+
+async def reset_embedding_function(
+    session: AsyncSession, user: User, tester: ConnectionTester
+) -> None:
+    """Reset to the configured default and reindex if that changes the active model."""
+    from app.services import embedding_reindex
+
+    provider = AIProvider.OPENAI
+    model = embedding_reindex.default_embedding_model(provider)
+    await update_embedding_function(session, user, provider, model, tester)
+    await session.execute(
+        delete(UserAIFunction).where(
+            UserAIFunction.user_id == user.id,
+            UserAIFunction.function == AIFunction.EMBEDDING,
+        )
+    )
+    await audit.record(
+        session, user, "ai_settings.function_update", "ai_function", AIFunction.EMBEDDING.value,
+        details={"function": AIFunction.EMBEDDING.value, "reset": True}, actor="user",
+    )
+    await session.flush()
+
+
 async def reset_function(session: AsyncSession, user: User, function: AIFunction) -> None:
+    if function is AIFunction.EMBEDDING:
+        raise InvalidAISetting("EMBEDDING_RESET_REQUIRES_VALIDATION")
     row = await session.scalar(
         select(UserAIFunction).where(
             UserAIFunction.user_id == user.id,
@@ -294,7 +385,11 @@ async def test_connection(
             "USER_KEY_REQUIRED" if isinstance(exc, UserKeyRequired) else "KEY_NOT_CONFIGURED",
         )
     try:
-        await tester.test(provider, function, resolved.model, resolved.client)
+        dimensions = await tester.test(provider, function, resolved.model, resolved.client)
+        if function is AIFunction.EMBEDDING and dimensions is not None and dimensions != 1536:
+            return ConnectionTestResult(False, "INVALID_EMBEDDING_DIMENSIONS")
+    except InvalidAISetting as exc:
+        return ConnectionTestResult(False, str(exc))
     except Exception as exc:
         status = getattr(exc, "status_code", None)
         if status in {401, 403}:

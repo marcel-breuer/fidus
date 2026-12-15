@@ -179,26 +179,32 @@ class OpenAIEmbeddingProvider:
     def __init__(self, client: Any, model: str | None = None) -> None:
         self.client = client
         self.model = model or get_model_config().embedding
+        self.last_input_tokens = 0
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         config = get_model_config()
         vectors: list[list[float]] = []
+        self.last_input_tokens = 0
         for start in range(0, len(texts), 64):
-            response = await self.client.embeddings.create(
-                model=self.model,
-                input=texts[start:start + 64],
-                dimensions=config.embedding_dimensions,
-            )
+            arguments: dict[str, Any] = {"model": self.model, "input": texts[start:start + 64]}
+            if getattr(self, "include_dimensions", True):
+                arguments["dimensions"] = config.embedding_dimensions
+            response = await self.client.embeddings.create(**arguments)
             vectors.extend(item.embedding for item in sorted(response.data, key=lambda item: item.index))
+            self.last_input_tokens += int(getattr(getattr(response, "usage", None), "total_tokens", 0) or 0)
         return vectors
 
 
 def create_openai_embedding_provider(
-    api_key: str, model: str | None = None, base_url: str | None = None,
+    api_key: str, model: str | None = None, base_url: str | None = None, *, include_dimensions: bool = True,
 ) -> OpenAIEmbeddingProvider:
     from openai import AsyncOpenAI
 
-    return OpenAIEmbeddingProvider(AsyncOpenAI(api_key=api_key, **({"base_url": base_url} if base_url else {})), model)
+    provider = OpenAIEmbeddingProvider(
+        AsyncOpenAI(api_key=api_key, **({"base_url": base_url} if base_url else {})), model
+    )
+    provider.include_dimensions = include_dimensions
+    return provider
 
 
 class OpenAITranscriptionProvider:

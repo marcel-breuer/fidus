@@ -5,7 +5,8 @@ import pytest
 from sqlalchemy import select, text
 
 from app.ai import provider_factory
-from app.db.models import AIFunction, AIProvider, User, UserAIKey
+from app.ai.config import get_model_config
+from app.db.models import AIFunction, AIProvider, User, UserAIFunction, UserAIKey, UserEmbeddingIndex
 from app.db.session import system_session, user_session
 from app.services import ai_settings, instance_settings
 from tests.conftest import FakeConnectionTester
@@ -32,6 +33,9 @@ async def test_defaults_updates_and_reset_are_available_without_returning_keys(
     assert defaults["functions"]["summary"]["default_model"] == defaults["functions"]["chat"]["default_model"]
     assert defaults["functions"]["vision"]["default_model"] == defaults["functions"]["chat"]["default_model"]
     assert defaults["functions"]["web_search"]["enabled"] is True
+    assert defaults["functions"]["transcription"]["allowed_providers"] == ["openai", "openrouter"]
+    assert defaults["functions"]["speech"]["allowed_providers"] == ["openai", "openrouter"]
+    assert defaults["functions"]["web_search"]["allowed_providers"] == ["openai", "openrouter"]
     assert defaults["providers"] == {"openai": {"has_key": False}, "openrouter": {"has_key": False}}
     assert defaults["allow_user_ai_keys"] is True
     assert defaults["allow_server_key_fallback"] is True
@@ -66,6 +70,66 @@ async def test_function_settings_reject_unsupported_provider_or_model(
         json={"provider": provider, "model": model, "enabled": enabled},
     )
     assert response.status_code == 422
+
+
+async def test_embedding_model_dimension_validation_happens_before_persisting(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_id = await _login(client, "ai-embedding-invalid-dimensions@example.com")
+
+    async def resolve_candidate(_session, _user, _function, *, embedding_override):  # type: ignore[no-untyped-def]
+        assert embedding_override == (AIProvider.OPENAI, "vendor/short-vector")
+        return SimpleNamespace(client=None, model=embedding_override[1], uses_server_key=False)
+
+    class WrongDimensions:
+        async def test(self, _provider, _function, _model, _client):  # type: ignore[no-untyped-def]
+            return 1535
+
+    monkeypatch.setattr(provider_factory, "resolve_provider", resolve_candidate)
+    async with user_session(owner_id) as session:
+        user = await session.get(User, owner_id)
+        assert user is not None
+        with pytest.raises(ai_settings.InvalidAISetting, match="INVALID_EMBEDDING_DIMENSIONS"):
+            await ai_settings.update_embedding_function(
+                session, user, AIProvider.OPENAI, "vendor/short-vector", WrongDimensions()
+            )
+
+    async with user_session(owner_id) as session:
+        assert await session.scalar(select(UserAIFunction).where(
+            UserAIFunction.user_id == owner_id, UserAIFunction.function == AIFunction.EMBEDDING
+        )) is None
+        assert await session.get(UserEmbeddingIndex, owner_id) is None
+
+
+async def test_embedding_settings_keep_active_model_until_reindex_finishes(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_id = await _login(client, "ai-embedding-pending-switch@example.com")
+
+    async def resolve_candidate(_session, _user, _function, *, embedding_override):  # type: ignore[no-untyped-def]
+        return SimpleNamespace(client=None, model=embedding_override[1], uses_server_key=False)
+
+    class CorrectDimensions:
+        async def test(self, _provider, _function, _model, _client):  # type: ignore[no-untyped-def]
+            return 1536
+
+    monkeypatch.setattr(provider_factory, "resolve_provider", resolve_candidate)
+    async with user_session(owner_id) as session:
+        user = await session.get(User, owner_id)
+        assert user is not None
+        await ai_settings.update_embedding_function(
+            session, user, AIProvider.OPENAI, "text-embedding-3-large", CorrectDimensions()
+        )
+
+    async with user_session(owner_id) as session:
+        setting = await session.scalar(select(UserAIFunction).where(
+            UserAIFunction.user_id == owner_id, UserAIFunction.function == AIFunction.EMBEDDING
+        ))
+        state = await session.get(UserEmbeddingIndex, owner_id)
+        assert setting is not None and setting.model == "text-embedding-3-large"
+        assert state is not None and state.status == "queued"
+        assert state.active_model == get_model_config().embedding
+        assert state.target_model == "text-embedding-3-large"
 
 
 async def test_web_search_switch_is_stored_and_validated(client: httpx.AsyncClient) -> None:

@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     transcription_rate_limit_window_seconds: int = Field(default=3600, ge=1)
     ai_settings_test_connection_rate_limit_requests: int = Field(default=5, ge=1)
     ai_settings_test_connection_rate_limit_window_seconds: int = Field(default=60, ge=1)
+    embedding_reindex_rate_limit_requests: int = Field(default=30, ge=1)
+    embedding_reindex_rate_limit_window_seconds: int = Field(default=60, ge=1)
     memo_transcription_timeout_seconds: int = Field(default=1800, ge=60)
 
     openai_api_key: str = ""
