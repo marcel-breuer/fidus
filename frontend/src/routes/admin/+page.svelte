@@ -5,6 +5,7 @@
 		buildInviteLink,
 		createInvitation,
 		getAdminAudit,
+		getAdminAIKeySettings,
 		getAdminModules,
 		getAdminQuotas,
 		getAdminUsage,
@@ -16,9 +17,11 @@
 		setModuleEnabled,
 		setRegistrationMode,
 		setAdminQuotas,
+		setAdminAIKeySettings,
 		updateAdminUser,
 		userChangeErrorKey,
 		type AdminInvitation,
+		type AdminAIKeySettings,
 		type AdminModule,
 		type AdminQuotas,
 		type AdminUser,
@@ -59,6 +62,8 @@
 	let usageFailed = $state(false);
 	let registration = $state<RegistrationSetting | null>(null);
 	let registrationSaved = $state(false);
+	let aiKeySettings = $state<AdminAIKeySettings | null>(null);
+	let aiKeySettingsSaved = $state(false);
 	let quotas = $state<AdminQuotas | null>(null);
 	let tokenLimit = $state('');
 	let transcriptionLimit = $state('');
@@ -77,13 +82,14 @@
 		loading = true;
 		errorMessage = false;
 		try {
-			const [loadedModules, loadedInvitations, loadedUsers, loadedRegistration, loadedAudit, loadedQuotas] = await Promise.all([
+			const [loadedModules, loadedInvitations, loadedUsers, loadedRegistration, loadedAudit, loadedQuotas, loadedAIKeySettings] = await Promise.all([
 				getAdminModules(),
 				getInvitations(),
 				getAdminUsers(userQuery),
 				getRegistration(),
 				getAdminAudit(),
-				getAdminQuotas()
+				getAdminQuotas(),
+				getAdminAIKeySettings()
 			]);
 			modules = loadedModules;
 			invitations = loadedInvitations;
@@ -91,6 +97,7 @@
 			userCursor = loadedUsers.next_cursor;
 			registration = loadedRegistration;
 			quotas = loadedQuotas;
+			aiKeySettings = loadedAIKeySettings;
 			tokenLimit = loadedQuotas.monthly_token_limit?.toString() ?? '';
 			transcriptionLimit = loadedQuotas.monthly_transcription_minutes?.toString() ?? '';
 			auditEntries = loadedAudit.items;
@@ -218,6 +225,21 @@
 		}
 	}
 
+	async function toggleAIKeySetting(key: keyof AdminAIKeySettings, enabled: boolean) {
+		if (!aiKeySettings) return;
+		busyKey = 'ai-key-settings';
+		errorMessage = false;
+		aiKeySettingsSaved = false;
+		try {
+			aiKeySettings = await setAdminAIKeySettings({ ...aiKeySettings, [key]: enabled });
+			aiKeySettingsSaved = true;
+		} catch {
+			errorMessage = true;
+		} finally {
+			busyKey = '';
+		}
+	}
+
 	async function toggleModule(module: AdminModule, enabled: boolean) {
 		busyKey = module.key;
 		errorMessage = false;
@@ -333,6 +355,30 @@
 						<p class="text-sm text-muted-foreground" role="status">{quotasSaved ? t('admin.quotas.saved') : ''}</p>
 					</div>
 				</form>
+			{/if}
+		</CardContent>
+	</Card>
+
+	<Card class="min-w-0" role="region" aria-labelledby="ai-key-settings-title">
+		<CardHeader>
+			<CardTitle><h2 id="ai-key-settings-title" class="text-lg font-semibold">{t('admin.aiKeys.title')}</h2></CardTitle>
+		</CardHeader>
+		<CardContent class="gap-4">
+			<p class="text-sm text-muted-foreground">{t('admin.aiKeys.description')}</p>
+			{#if loading}
+				<p>{t('common.loading')}</p>
+			{:else if aiKeySettings}
+				<div class="grid gap-3">
+					<div class="flex min-h-11 items-center justify-between gap-4">
+						<Label for="allow-user-ai-keys" class="min-h-11 flex-1 text-sm font-normal">{t('admin.aiKeys.allowUserKeys')}</Label>
+						<Switch id="allow-user-ai-keys" checked={aiKeySettings.allow_user_ai_keys} disabled={busyKey === 'ai-key-settings'} aria-label={t('admin.aiKeys.allowUserKeys')} onCheckedChange={(checked) => toggleAIKeySetting('allow_user_ai_keys', checked)} />
+					</div>
+					<div class="flex min-h-11 items-center justify-between gap-4">
+						<Label for="allow-server-key-fallback" class="min-h-11 flex-1 text-sm font-normal">{t('admin.aiKeys.allowFallback')}</Label>
+						<Switch id="allow-server-key-fallback" checked={aiKeySettings.allow_server_key_fallback} disabled={busyKey === 'ai-key-settings'} aria-label={t('admin.aiKeys.allowFallback')} onCheckedChange={(checked) => toggleAIKeySetting('allow_server_key_fallback', checked)} />
+					</div>
+				</div>
+				<p class="text-sm text-muted-foreground" role="status">{aiKeySettingsSaved ? t('admin.aiKeys.saved') : ''}</p>
 			{/if}
 		</CardContent>
 	</Card>

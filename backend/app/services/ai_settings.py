@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.config import get_model_config
 from app.config import get_settings
 from app.db.models import AIFunction, AIProvider, User, UserAIFunction, UserAIKey
-from app.services import audit, secrets
+from app.services import audit, instance_settings, secrets
 
 MAX_API_KEY_LENGTH = 4096
 MAX_MODEL_LENGTH = 128
@@ -161,12 +161,15 @@ async def get_settings_for_user(session: AsyncSession, user: User) -> dict[str, 
             "default_model": default_model,
             "enabled": enabled,
         }
+    key_settings = await instance_settings.get_ai_key_settings(session)
     return {
         "functions": functions,
         "providers": {
             provider.value: {"has_key": keys.get(provider.value, False)}
             for provider in AIProvider
         },
+        "allow_user_ai_keys": key_settings.allow_user_ai_keys,
+        "allow_server_key_fallback": key_settings.allow_server_key_fallback,
     }
 
 
@@ -232,6 +235,8 @@ async def reset_function(session: AsyncSession, user: User, function: AIFunction
 
 
 async def set_key(session: AsyncSession, user: User, provider: AIProvider, api_key: str) -> None:
+    if not await instance_settings.user_keys_allowed(session):
+        raise InvalidAISetting("USER_KEYS_DISABLED")
     if not api_key.strip() or len(api_key) > MAX_API_KEY_LENGTH:
         raise InvalidAISetting("INVALID_API_KEY")
     encrypted = secrets.encrypt(api_key)
@@ -247,6 +252,8 @@ async def set_key(session: AsyncSession, user: User, provider: AIProvider, api_k
 
 
 async def clear_key(session: AsyncSession, user: User, provider: AIProvider) -> None:
+    if not await instance_settings.user_keys_allowed(session):
+        raise InvalidAISetting("USER_KEYS_DISABLED")
     row = await session.scalar(
         select(UserAIKey).where(UserAIKey.user_id == user.id, UserAIKey.provider == provider)
     )
@@ -265,18 +272,23 @@ async def test_connection(
     function: AIFunction,
     tester: ConnectionTester,
 ) -> ConnectionTestResult:
+    keys_allowed = await instance_settings.user_keys_allowed(session)
     rows = await get_settings_for_user(session, user)
     function_settings = rows["functions"][function.value]  # type: ignore[index]
     provider = AIProvider(function_settings["provider"])  # type: ignore[index]
     if provider not in ALLOWED_PROVIDERS[function]:
         return ConnectionTestResult(False, "PROVIDER_NOT_ALLOWED")
-    key_row = await session.scalar(
-        select(UserAIKey).where(UserAIKey.user_id == user.id, UserAIKey.provider == provider)
-    )
+    key_row = None
+    if keys_allowed:
+        key_row = await session.scalar(
+            select(UserAIKey).where(UserAIKey.user_id == user.id, UserAIKey.provider == provider)
+        )
     api_key: str | None
     if key_row is not None:
         api_key = secrets.decrypt(key_row.api_key_encrypted)
     elif provider is AIProvider.OPENAI:
+        if not await instance_settings.server_key_fallback_allowed(session):
+            return ConnectionTestResult(False, "USER_KEY_REQUIRED")
         api_key = get_settings().openai_api_key or None
     else:
         api_key = None

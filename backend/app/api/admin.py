@@ -96,6 +96,15 @@ class QuotasUpdate(QuotasOut):
     monthly_transcription_minutes: int | None = Field(default=None, ge=1)
 
 
+class AIKeySettingsOut(BaseModel):
+    allow_user_ai_keys: bool
+    allow_server_key_fallback: bool
+
+
+class AIKeySettingsUpdate(AIKeySettingsOut):
+    pass
+
+
 def _user_out(user: User) -> AdminUserOut:
     return AdminUserOut(
         id=user.id, email=user.email, role="admin" if user.is_superuser else "member",
@@ -241,3 +250,25 @@ async def put_quotas(
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="ADMIN_REQUIRED") from exc
     return QuotasOut(**quotas.__dict__)
+
+
+@router.get("/ai-settings", response_model=AIKeySettingsOut)
+async def get_ai_key_settings(
+    _admin: User = Depends(current_admin),
+    session: AsyncSession = Depends(get_user_scoped_session),
+) -> AIKeySettingsOut:
+    return AIKeySettingsOut(**(await instance_settings.get_ai_key_settings(session)).__dict__)
+
+
+@router.put("/ai-settings", response_model=AIKeySettingsOut)
+async def put_ai_key_settings(
+    body: AIKeySettingsUpdate,
+    admin: User = Depends(current_admin),
+    session: AsyncSession = Depends(get_user_scoped_session),
+) -> AIKeySettingsOut:
+    try:
+        settings = instance_settings.AIKeySettings(**body.model_dump())
+        await instance_settings.set_ai_key_settings(session, admin, settings)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="ADMIN_REQUIRED") from exc
+    return AIKeySettingsOut(**settings.__dict__)

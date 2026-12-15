@@ -55,6 +55,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/ai-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ai Key Settings */
+        get: operations["get_ai_key_settings_api_v1_admin_ai_settings_get"];
+        /** Put Ai Key Settings */
+        put: operations["put_ai_key_settings_api_v1_admin_ai_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/audit": {
         parameters: {
             query?: never;
@@ -1514,6 +1532,20 @@ export interface components {
          * @enum {string}
          */
         AIFunction: "chat" | "vision" | "summary" | "embedding" | "transcription" | "speech" | "web_search";
+        /** AIKeySettingsOut */
+        AIKeySettingsOut: {
+            /** Allow Server Key Fallback */
+            allow_server_key_fallback: boolean;
+            /** Allow User Ai Keys */
+            allow_user_ai_keys: boolean;
+        };
+        /** AIKeySettingsUpdate */
+        AIKeySettingsUpdate: {
+            /** Allow Server Key Fallback */
+            allow_server_key_fallback: boolean;
+            /** Allow User Ai Keys */
+            allow_user_ai_keys: boolean;
+        };
         /**
          * AIProvider
          * @enum {string}
@@ -1521,6 +1553,10 @@ export interface components {
         AIProvider: "openai" | "openrouter";
         /** AISettingsOut */
         AISettingsOut: {
+            /** Allow Server Key Fallback */
+            allow_server_key_fallback: boolean;
+            /** Allow User Ai Keys */
+            allow_user_ai_keys: boolean;
             /** Functions */
             functions: {
                 [key: string]: components["schemas"]["FunctionSettingsOut"];
@@ -1792,7 +1828,7 @@ export interface components {
         /** ConnectionTestOut */
         ConnectionTestOut: {
             /** Error */
-            error?: ("KEY_NOT_CONFIGURED" | "PROVIDER_NOT_ALLOWED" | "INVALID_API_KEY" | "MODEL_UNAVAILABLE" | "CONNECTION_FAILED") | null;
+            error?: ("KEY_NOT_CONFIGURED" | "USER_KEY_REQUIRED" | "PROVIDER_NOT_ALLOWED" | "INVALID_API_KEY" | "MODEL_UNAVAILABLE" | "CONNECTION_FAILED") | null;
             /** Ok */
             ok: boolean;
         };
@@ -2890,6 +2926,59 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_ai_key_settings_api_v1_admin_ai_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIKeySettingsOut"];
+                };
+            };
+        };
+    };
+    put_ai_key_settings_api_v1_admin_ai_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AIKeySettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AIKeySettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

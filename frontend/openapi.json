@@ -14,6 +14,42 @@
         "title": "AIFunction",
         "type": "string"
       },
+      "AIKeySettingsOut": {
+        "properties": {
+          "allow_server_key_fallback": {
+            "title": "Allow Server Key Fallback",
+            "type": "boolean"
+          },
+          "allow_user_ai_keys": {
+            "title": "Allow User Ai Keys",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allow_user_ai_keys",
+          "allow_server_key_fallback"
+        ],
+        "title": "AIKeySettingsOut",
+        "type": "object"
+      },
+      "AIKeySettingsUpdate": {
+        "properties": {
+          "allow_server_key_fallback": {
+            "title": "Allow Server Key Fallback",
+            "type": "boolean"
+          },
+          "allow_user_ai_keys": {
+            "title": "Allow User Ai Keys",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allow_user_ai_keys",
+          "allow_server_key_fallback"
+        ],
+        "title": "AIKeySettingsUpdate",
+        "type": "object"
+      },
       "AIProvider": {
         "enum": [
           "openai",
@@ -24,6 +60,14 @@
       },
       "AISettingsOut": {
         "properties": {
+          "allow_server_key_fallback": {
+            "title": "Allow Server Key Fallback",
+            "type": "boolean"
+          },
+          "allow_user_ai_keys": {
+            "title": "Allow User Ai Keys",
+            "type": "boolean"
+          },
           "functions": {
             "additionalProperties": {
               "$ref": "#/components/schemas/FunctionSettingsOut"
@@ -41,7 +85,9 @@
         },
         "required": [
           "functions",
-          "providers"
+          "providers",
+          "allow_user_ai_keys",
+          "allow_server_key_fallback"
         ],
         "title": "AISettingsOut",
         "type": "object"
@@ -801,6 +847,7 @@
               {
                 "enum": [
                   "KEY_NOT_CONFIGURED",
+                  "USER_KEY_REQUIRED",
                   "PROVIDER_NOT_ALLOWED",
                   "INVALID_API_KEY",
                   "MODEL_UNAVAILABLE",
@@ -3939,6 +3986,76 @@
         "summary": "Protected Resource Metadata",
         "tags": [
           "oauth"
+        ]
+      }
+    },
+    "/api/v1/admin/ai-settings": {
+      "get": {
+        "operationId": "get_ai_key_settings_api_v1_admin_ai_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIKeySettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Get Ai Key Settings",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "operationId": "put_ai_key_settings_api_v1_admin_ai_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AIKeySettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AIKeySettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "APIKeyCookie": []
+          }
+        ],
+        "summary": "Put Ai Key Settings",
+        "tags": [
+          "admin"
         ]
       }
     },
