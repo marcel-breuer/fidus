@@ -11,7 +11,7 @@ For operators of a Fidus instance started with `./start.sh` (locally or on an ow
 | Secrets and settings | `.env` | no, back it up separately and securely |
 | Job queue, rate-limit counters, heartbeat | volume `redis_data` | no; queued but unprocessed jobs are lost, counters reset |
 
-A backup contains private user data. Treat it like the database itself: restrictive permissions (the script creates it readable by you only), encrypted storage, off-machine copy.
+A backup contains private user data. Treat it like the database itself: restrictive permissions (the script creates it readable by you only), encrypted storage, off-machine copy. Back up `.env` separately with it: `.env` contains `SECRET_ENCRYPTION_KEY`, and losing that key makes stored provider keys unreadable.
 
 ## Backup
 

@@ -1,7 +1,8 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from cryptography.fernet import Fernet
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 RegistrationMode = Literal["open", "invite-only", "closed"]
@@ -23,6 +24,7 @@ class Settings(BaseSettings):
     storage_path: str = "/data/files"
 
     secret_key: str = Field(default="change-me", min_length=8)
+    secret_encryption_key: SecretStr = Field(default=SecretStr("change-me"), validate_default=True)
     app_url: str = "http://localhost:8080"
     cookie_secure: bool = False
     registration_mode: RegistrationMode = "open"
@@ -42,6 +44,18 @@ class Settings(BaseSettings):
     memo_transcription_timeout_seconds: int = Field(default=1800, ge=60)
 
     openai_api_key: str = ""
+
+    @field_validator("secret_encryption_key")
+    @classmethod
+    def validate_secret_encryption_key(cls, value: SecretStr) -> SecretStr:
+        key = value.get_secret_value()
+        try:
+            Fernet(key.encode("ascii"))
+        except (ValueError, UnicodeEncodeError):
+            raise ValueError(
+                "SECRET_ENCRYPTION_KEY must be a valid Fernet key; generate it with scripts/prepare-env.sh"
+            ) from None
+        return value
 
 
 @lru_cache

@@ -32,7 +32,7 @@ scripts/backup.sh                                  # database dump + files volum
 scripts/restore.sh backups/fidus-<timestamp>       # refuses to overwrite a stack that holds data
 scripts/restore.sh backups/fidus-<timestamp> --force
 ```
-Backups contain private data and not `.env`; store both safely. Details in the [runbook](docs/runbook.md).
+Backups contain private data and not `.env`; store both safely. `.env` contains `SECRET_ENCRYPTION_KEY`; losing it makes stored provider keys unreadable, so back it up securely with the application backups. Details in the [runbook](docs/runbook.md).
 
 ## Development
 ```sh
