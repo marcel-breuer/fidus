@@ -20,6 +20,8 @@ class RetrievalConfig:
     chunk_size_chars: int = 1200
     chunk_overlap_chars: int = 200
     top_k: int = 8
+    minimum_score: float = 0.015
+    context_character_limit: int = 6000
 
 
 @lru_cache(maxsize=1)

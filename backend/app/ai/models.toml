@@ -9,3 +9,5 @@ web_search = true
 chunk_size_chars = 1200
 chunk_overlap_chars = 200
 top_k = 8
+minimum_score = 0.015
+context_character_limit = 6000
