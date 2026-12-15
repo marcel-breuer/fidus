@@ -131,6 +131,9 @@ export function actionSummary(action: Pick<AgentAction, 'tool' | 'arguments'>): 
 		const path = typeof args.path === 'string' ? args.path : '';
 		return [path, content].filter(Boolean).join(': ');
 	}
+	if (action.tool === 'file_chat_attachments') {
+		return typeof args.topic === 'string' ? args.topic : '';
+	}
 	const text = args.title;
 	return typeof text === 'string' ? text : '';
 }

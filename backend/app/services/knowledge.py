@@ -1,5 +1,6 @@
 """Owner-scoped Markdown pages stored in the versioned Files tree."""
 
+import hashlib
 import re
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -7,8 +8,8 @@ from urllib.parse import quote
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import FileVersion, Node, User
-from app.services import audit, files
+from app.db.models import FileVersion, Message, MessageAttachment, Node, User
+from app.services import audit, chat_attachments, files
 from app.storage.base import Storage, StorageTooLarge
 
 ROOT_NAME = "Knowledge"
@@ -31,6 +32,58 @@ class Page:
     node: Node
     version: FileVersion
     content: str
+
+
+@dataclass(frozen=True)
+class FiledAttachments:
+    topic: str
+    page: Page
+    files: list[dict[str, str]]
+
+
+async def _attachment_sha256(storage: Storage, item: MessageAttachment) -> str:
+    digest = hashlib.sha256()
+    size = 0
+    async for chunk in storage.open(item.storage_key):
+        size += len(chunk)
+        if size > chat_attachments.MAX_ATTACHMENT_BYTES:
+            raise KnowledgeError("FILE_TOO_LARGE")
+        digest.update(chunk)
+    if size != item.size_bytes:
+        raise KnowledgeError("ATTACHMENT_UNAVAILABLE")
+    return digest.hexdigest()
+
+
+def _markdown_label(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+
+
+def _markdown_point(value: str) -> str:
+    return value.replace("\r", " ").replace("\n", " ").strip()
+
+
+def _append_filed_source(
+    content: str, topic: str, filename: str, href: str, key_points: list[str]
+) -> str:
+    if href in content:
+        return content
+    content = content.rstrip()
+    if not content:
+        content = f"# {topic}\n"
+    if not re.search(r"^## Key points[ \t]*$", content, re.MULTILINE):
+        content += "\n\n## Key points"
+    source_heading = re.search(r"^## Sources[ \t]*$", content, re.MULTILINE)
+    if source_heading:
+        key_content = content[: source_heading.start()].rstrip()
+        source_content = content[source_heading.end() :].strip()
+    else:
+        key_content = content
+        source_content = ""
+    points = "\n".join(f"- {_markdown_point(point)}" for point in key_points)
+    key_content += f"\n\n### {_markdown_label(filename)}\n\n{points}"
+    source_link = f"- [{_markdown_label(filename)}]({href})"
+    source_content = f"{source_content}\n{source_link}".strip()
+    return f"{key_content}\n\n## Sources\n\n{source_content}\n"
 
 
 def _validate_path(path: str) -> tuple[str | None, str]:
@@ -218,6 +271,144 @@ def _patch_section(content: str, section: str, replacement: str) -> str:
 def version_href(page: Page) -> str:
     folder = f"?folder={quote(page.node.parent_id)}" if page.node.parent_id else ""
     return f"/files{folder}#version-{page.node.id}-{page.version.version}"
+
+
+async def file_attachments(
+    session: AsyncSession,
+    storage: Storage,
+    user: User,
+    conversation_id: str,
+    attachment_ids: list[str],
+    topic_name: str,
+    key_points: list[str],
+) -> FiledAttachments:
+    """File this user's conversation attachments into a topic and update its source page."""
+    if (
+        not attachment_ids
+        or len(attachment_ids) > chat_attachments.MAX_ATTACHMENTS_PER_MESSAGE
+        or len(set(attachment_ids)) != len(attachment_ids)
+    ):
+        raise KnowledgeError("INVALID_ATTACHMENTS")
+    if not key_points or len(key_points) > 12:
+        raise KnowledgeError("INVALID_KEY_POINTS")
+    cleaned_points = [point.strip() for point in key_points]
+    if any(not point for point in cleaned_points) or sum(map(len, cleaned_points)) > MAX_TURN_WRITE_CHARACTERS:
+        raise KnowledgeError("KNOWLEDGE_TURN_LIMIT")
+    path = f"{topic_name}/{topic_name}.md"
+    try:
+        _validate_path(path)
+    except KnowledgeError as exc:
+        raise KnowledgeError("INVALID_TOPIC") from exc
+
+    rows = list((await session.scalars(
+        select(MessageAttachment)
+        .join(Message, Message.id == MessageAttachment.message_id)
+        .where(
+            MessageAttachment.id.in_(attachment_ids),
+            MessageAttachment.user_id == user.id,
+            MessageAttachment.conversation_id == conversation_id,
+            MessageAttachment.message_id.is_not(None),
+            Message.user_id == user.id,
+            Message.conversation_id == conversation_id,
+            Message.role == "user",
+            Message.deleted_at.is_(None),
+        )
+    )).all())
+    if len(rows) != len(attachment_ids):
+        raise KnowledgeError("ATTACHMENT_NOT_FOUND")
+    by_id = {item.id: item for item in rows}
+    ordered = [by_id[attachment_id] for attachment_id in attachment_ids]
+
+    root = await _root(session, user)
+    topic_folder = await _topic_folder(session, user, root, topic_name)
+    locked_topic = await session.scalar(
+        select(Node).where(Node.id == topic_folder.id, Node.user_id == user.id).with_for_update()
+    )
+    if locked_topic is None:
+        raise KnowledgeError("PAGE_CONFLICT")
+    await _ensure_sources(session, user, locked_topic)
+    sources_folder = await _find_child(session, user, locked_topic.id, "Sources")
+    if sources_folder is None or sources_folder.kind != "folder":
+        raise KnowledgeError("PAGE_CONFLICT")
+
+    filed_sources: list[dict[str, str]] = []
+    seen_nodes: set[str] = set()
+    for item in ordered:
+        digest = await _attachment_sha256(storage, item)
+        existing_node = await session.scalar(
+            select(Node)
+            .join(FileVersion, FileVersion.node_id == Node.id)
+            .where(
+                Node.user_id == user.id,
+                Node.parent_id == sources_folder.id,
+                Node.kind == "file",
+                Node.deleted_at.is_(None),
+                FileVersion.user_id == user.id,
+                FileVersion.sha256 == digest,
+            )
+            .order_by(FileVersion.version.desc())
+            .limit(1)
+        )
+        duplicate = existing_node is not None
+        if existing_node is None:
+            try:
+                existing_node, _ = await files.upload_file(
+                    session,
+                    storage,
+                    user,
+                    sources_folder.id,
+                    chat_attachments.files_filename(item.filename, item.mime_type),
+                    storage.open(item.storage_key),
+                    item.mime_type,
+                )
+            except chat_attachments.AttachmentError as exc:
+                raise KnowledgeError(exc.code) from exc
+            except files.FilesError as exc:
+                raise KnowledgeError(exc.code) from exc
+            except StorageTooLarge as exc:
+                raise KnowledgeError("FILE_TOO_LARGE") from exc
+        await audit.record(
+            session,
+            user,
+            "knowledge.file_attachment",
+            "file",
+            existing_node.id,
+            {
+                "conversation_id": conversation_id,
+                "attachment_id": item.id,
+                "filename": item.filename,
+                "duplicate": duplicate,
+            },
+            actor="agent",
+        )
+        if existing_node.id not in seen_nodes:
+            seen_nodes.add(existing_node.id)
+            filed_sources.append({
+                "filename": existing_node.name,
+                "href": f"/api/v1/files/nodes/{quote(existing_node.id, safe='')}/download",
+            })
+
+    page_path = f"{topic_name}/{topic_name}.md"
+    current = await _current_page(session, storage, user, root, page_path)
+    next_content = current.content if current is not None else f"# {topic_name}\n"
+    for source in filed_sources:
+        next_content = _append_filed_source(
+            next_content, topic_name, source["filename"], source["href"], cleaned_points
+        )
+    if current is None or next_content != current.content:
+        page = await update_page(
+            session,
+            storage,
+            user,
+            page_path,
+            content=next_content,
+            actor="agent",
+            conversation_id=conversation_id,
+            audit_details={"source_node_ids": list(seen_nodes)},
+        )
+    else:
+        page = current
+    return FiledAttachments(topic_name, page, filed_sources)
 
 
 async def update_page(

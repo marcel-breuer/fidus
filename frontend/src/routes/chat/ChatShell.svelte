@@ -36,8 +36,10 @@
 	const t = getT();
 	const messagesCatalog = catalogs.en;
 	type KnowledgeNotice = { path: string; version: number; href: string };
+	type KnowledgeFilingNotice = { topic: string; page_href: string; files: { filename: string; href: string }[] };
 	type DisplayMessage = Pick<ChatMessage, 'id' | 'role' | 'content' | 'created_at' | 'citations' | 'attachments' | 'tool_calls'> & {
 		knowledge_updates?: KnowledgeNotice[];
+		knowledge_filings?: KnowledgeFilingNotice[];
 	};
 	let conversations = $state<Conversation[]>([]);
 	let messages = $state<DisplayMessage[]>([]);
@@ -109,7 +111,8 @@
 			if (activeId) {
 				messages = (await listMessages(activeId)).map((message) => ({
 					...message,
-					knowledge_updates: storedKnowledgeUpdates(message.tool_calls)
+					knowledge_updates: storedKnowledgeUpdates(message.tool_calls),
+					knowledge_filings: storedKnowledgeFilings(message.tool_calls)
 				}));
 				actions = await listActions(activeId);
 			}
@@ -130,6 +133,25 @@
 			if (typeof row.path !== 'string' || typeof row.version !== 'number' || typeof row.href !== 'string') return [];
 			if (!row.href.startsWith('/files') || row.href.startsWith('//')) return [];
 			return [{ path: row.path, version: row.version, href: row.href }];
+		});
+	}
+
+	function storedKnowledgeFilings(value: unknown): KnowledgeFilingNotice[] {
+		if (!Array.isArray(value)) return [];
+		return value.flatMap((item) => {
+			if (!item || typeof item !== 'object') return [];
+			const notice = (item as Record<string, unknown>).knowledge_filed;
+			if (!notice || typeof notice !== 'object') return [];
+			const row = notice as Record<string, unknown>;
+			if (typeof row.topic !== 'string' || typeof row.page_href !== 'string' || !row.page_href.startsWith('/files')) return [];
+			if (!Array.isArray(row.files)) return [];
+			const files = row.files.flatMap((source) => {
+				if (!source || typeof source !== 'object') return [];
+				const file = source as Record<string, unknown>;
+				return typeof file.filename === 'string' && typeof file.href === 'string' && file.href.startsWith('/api/v1/files/nodes/')
+					? [{ filename: file.filename, href: file.href }] : [];
+			});
+			return [{ topic: row.topic, page_href: row.page_href, files }];
 		});
 	}
 
@@ -217,6 +239,18 @@
 					citations: null, attachments: [], tool_calls: null, knowledge_updates: [notice]
 				}];
 			}
+		} else if (event.event === 'knowledge_filed') {
+			const notice = event.data;
+			const assistant = messages.find((message) => message.id === 'streaming-assistant');
+			if (assistant) {
+				messages = messages.map((message) => message.id === 'streaming-assistant'
+					? { ...message, knowledge_filings: [...(message.knowledge_filings ?? []), notice] } : message);
+			} else {
+				messages = [...messages, {
+					id: 'streaming-assistant', role: 'assistant', content: '', created_at: new Date().toISOString(),
+					citations: null, attachments: [], tool_calls: null, knowledge_filings: [notice]
+				}];
+			}
 		} else if (event.event === 'citations') {
 			streamSources = event.data.items;
 		} else if (event.event === 'action') {
@@ -234,7 +268,7 @@
 			activeTool = '';
 			let assistant = messages.find((message) => message.id === 'streaming-assistant');
 			if (!assistant) {
-				assistant = { id: 'streaming-assistant', role: 'assistant', content: '', created_at: new Date().toISOString(), citations: null, attachments: [], tool_calls: null, knowledge_updates: [] };
+				assistant = { id: 'streaming-assistant', role: 'assistant', content: '', created_at: new Date().toISOString(), citations: null, attachments: [], tool_calls: null, knowledge_updates: [], knowledge_filings: [] };
 				messages = [...messages, assistant];
 			}
 			messages = messages.map((message) => message.id === 'streaming-assistant'
@@ -255,7 +289,8 @@
 					citations: streamSources,
 					attachments: [],
 					tool_calls: null,
-					knowledge_updates: []
+					knowledge_updates: [],
+					knowledge_filings: []
 				}];
 			}
 			conversations = conversations.map((item) => item.id === activeId
@@ -557,6 +592,20 @@
 							<ul class="my-2 grid list-none gap-1 p-0 text-sm" aria-label={t('chat.knowledgeUpdates')}>
 								{#each message.knowledge_updates as update, index (`${update.path}-${update.version}-${index}`)}
 									<li class="glass-inset rounded-lg px-3 py-2"><a class="text-primary underline" href={update.href}>{t('chat.knowledgeUpdated', { page: update.path })}</a><span class="ml-2 text-muted-foreground">{t('chat.knowledgeVersion', { version: update.version })}</span></li>
+								{/each}
+							</ul>
+						{/if}
+						{#if message.role === 'assistant' && message.knowledge_filings?.length}
+							<ul class="my-2 grid list-none gap-1 p-0 text-sm" aria-label={t('chat.knowledgeFiledList')}>
+								{#each message.knowledge_filings as filing, index (`${filing.topic}-${index}`)}
+									<li class="glass-inset rounded-lg px-3 py-2">
+										<p class="m-0">{t('chat.knowledgeFiled', { topic: filing.topic })} · <a class="text-primary underline" href={filing.page_href}>{t('chat.knowledgePageLink')}</a></p>
+										{#if filing.files.length}
+											<ul class="mt-1 mb-0 grid list-none gap-1 p-0">
+											{#each filing.files as source (source.href)}<li><a class="text-primary underline" href={source.href}>{source.filename}</a></li>{/each}
+										</ul>
+										{/if}
+									</li>
 								{/each}
 							</ul>
 						{/if}
