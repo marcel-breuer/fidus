@@ -13,7 +13,7 @@ Fidus is an open-source (MIT), self-hostable personal assistant: a chat interfac
 | Gateway | Nginx, single published port |
 | Frontend serving | SvelteKit Node server in its own container |
 | Auth | fastapi-users, multi-user from the start, `user_id` on every user-owned table |
-| Models | Current AI execution still uses OpenAI, the instance `OPENAI_API_KEY` and fixed models from config. Issue #128 implements owner-scoped, encrypted provider-key storage, per-function provider/model settings, web-search enablement and connection tests at `/api/v1/ai-settings`; runtime resolution (#129), profile UI (#130) and the admin fallback switch (#131) remain pending. A user's key is write-only and only key presence is returned. Summary and vision default to the chat model until dedicated defaults are configured. User-secret encryption uses the separate `SECRET_ENCRYPTION_KEY`; key rotation tooling is not implemented. |
+| Models | Current AI execution still uses OpenAI and fixed models from config. Owner-scoped, encrypted provider-key storage, per-function provider/model settings, web-search enablement and connection tests are exposed at `/api/v1/ai-settings`; runtime resolution (#129) and profile UI (#130) remain pending. Admins control personal keys and the instance `OPENAI_API_KEY` fallback in `/admin` and `/api/v1/admin/ai-settings`; both are enabled by default, and disabling personal keys blocks key writes and clears. A user's key is write-only and only key presence is returned. Summary and vision default to the chat model until dedicated defaults are configured. User-secret encryption uses the separate `SECRET_ENCRYPTION_KEY`; key rotation tooling is not implemented. |
 | i18n | UI in German and English from the start; code, docs and repo in English |
 | License | MIT |
 | Deployment | Docker Compose only (gateway, frontend, backend, worker, scheduler, db, redis); local via `./start.sh` or on an own server or web hosting behind TLS |
@@ -92,6 +92,7 @@ Knowledge pages share the versioned Files storage and indexing pipeline. The cha
 - Admins view per-user usage totals for a selected 7, 30 or 90 day period, measured by UTC dates; the reviewed database function returns only email and aggregated counters, with opaque base64url email cursors
 - Admins change the registration mode (open, invite-only, closed) at runtime; it overrides `REGISTRATION_MODE`, which stays the default
 - Admins set optional monthly chat-token and transcription-minute limits per user; a reached limit returns HTTP 429 before provider use
+- Admins control whether personal AI provider keys and the instance key fallback are allowed; both settings default to enabled and changes are audited
 - Administrative actions are recorded in the audit log
 
 ## Out of scope for the MVP

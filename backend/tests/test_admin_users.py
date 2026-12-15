@@ -4,7 +4,7 @@ from sqlalchemy import text
 
 from app.db.models import User
 from app.db.session import user_session
-from app.services import admin_users
+from app.services import admin_users, instance_settings
 from tests.helpers import PASSWORD, login, register
 
 
@@ -81,6 +81,54 @@ async def test_admin_quotas_are_optional_and_changes_are_audited(
         "to": {"monthly_token_limit": 1000, "monthly_transcription_minutes": 12},
     }
     assert (await client.put("/api/v1/admin/quotas", json={"monthly_token_limit": 0})).status_code == 422
+
+
+async def test_admin_ai_key_policy_defaults_and_changes_are_audited(
+    client: httpx.AsyncClient, owner_engine,
+) -> None:
+    users = await _setup(client)
+    assert (await client.get("/api/v1/admin/ai-settings")).json() == {
+        "allow_user_ai_keys": True,
+        "allow_server_key_fallback": True,
+    }
+    updated = await client.put(
+        "/api/v1/admin/ai-settings",
+        json={"allow_user_ai_keys": False, "allow_server_key_fallback": False},
+    )
+    assert updated.status_code == 200 and updated.json() == {
+        "allow_user_ai_keys": False,
+        "allow_server_key_fallback": False,
+    }
+    entries = await _audit(owner_engine, "admin.ai_key_settings.set")
+    assert len(entries) == 1 and entries[0]["actor"] == "admin"
+    assert entries[0]["details"] == {
+        "from": {"allow_user_ai_keys": True, "allow_server_key_fallback": True},
+        "to": {"allow_user_ai_keys": False, "allow_server_key_fallback": False},
+    }
+    repeated = await client.put(
+        "/api/v1/admin/ai-settings",
+        json={"allow_user_ai_keys": False, "allow_server_key_fallback": False},
+    )
+    assert repeated.status_code == 200
+    assert len(await _audit(owner_engine, "admin.ai_key_settings.set")) == 1
+
+    await _login(client, "member@example.com")
+    assert (await client.get("/api/v1/admin/ai-settings")).status_code == 403
+    denied = await client.put(
+        "/api/v1/admin/ai-settings",
+        json={"allow_user_ai_keys": True, "allow_server_key_fallback": True},
+    )
+    assert denied.status_code == 403
+    assert len(await _audit(owner_engine, "admin.ai_key_settings.set")) == 1
+    assert users["admin@example.com"]["role"] == "admin"
+
+    async with user_session(users["member@example.com"]["id"]) as session:
+        member = await session.get(User, users["member@example.com"]["id"])
+        assert member is not None
+        with pytest.raises(PermissionError, match="ADMIN_REQUIRED"):
+            await instance_settings.set_ai_key_settings(
+                session, member, instance_settings.AIKeySettings(True, True)
+            )
 
 
 async def test_admin_lists_users(client: httpx.AsyncClient) -> None:

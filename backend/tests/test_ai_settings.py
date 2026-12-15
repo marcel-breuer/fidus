@@ -4,7 +4,7 @@ from sqlalchemy import select, text
 
 from app.db.models import AIFunction, AIProvider, User, UserAIKey
 from app.db.session import system_session, user_session
-from app.services import ai_settings
+from app.services import ai_settings, instance_settings
 from tests.conftest import FakeConnectionTester
 from tests.helpers import PASSWORD, register
 
@@ -30,6 +30,8 @@ async def test_defaults_updates_and_reset_are_available_without_returning_keys(
     assert defaults["functions"]["vision"]["default_model"] == defaults["functions"]["chat"]["default_model"]
     assert defaults["functions"]["web_search"]["enabled"] is True
     assert defaults["providers"] == {"openai": {"has_key": False}, "openrouter": {"has_key": False}}
+    assert defaults["allow_user_ai_keys"] is True
+    assert defaults["allow_server_key_fallback"] is True
 
     changed = await client.put(
         "/api/v1/ai-settings/functions/chat",
@@ -159,6 +161,67 @@ async def test_connection_without_key_returns_typed_error(client: httpx.AsyncCli
     result = await client.post("/api/v1/ai-settings/test-connection/chat")
     assert result.status_code == 200
     assert result.json() == {"ok": False, "error": "KEY_NOT_CONFIGURED"}
+
+
+async def test_connection_reports_profile_key_required_when_server_fallback_is_disabled(
+    client: httpx.AsyncClient, settings, connection_tester: FakeConnectionTester,
+) -> None:
+    await _login(client, "ai-settings-fallback-disabled@example.com")
+    settings.openai_api_key = "sk-server-private-value-123456"
+    disabled = await client.put(
+        "/api/v1/admin/ai-settings",
+        json={"allow_user_ai_keys": True, "allow_server_key_fallback": False},
+    )
+    assert disabled.status_code == 200
+
+    result = await client.post("/api/v1/ai-settings/test-connection/chat")
+    assert result.status_code == 200
+    assert result.json() == {"ok": False, "error": "USER_KEY_REQUIRED"}
+    assert connection_tester.calls == []
+    assert "allow_server_key_fallback" in (await client.get("/api/v1/ai-settings")).json()
+
+    personal_key = "sk-personal-private-value-123456"
+    assert (await client.put("/api/v1/ai-settings/keys/openai", json={"api_key": personal_key})).status_code == 200
+    result = await client.post("/api/v1/ai-settings/test-connection/chat")
+    assert result.json() == {"ok": True, "error": None}
+    assert connection_tester.calls == [("openai", "chat", "gpt-6-luna", personal_key)]
+
+
+async def test_disabling_user_keys_blocks_setting_and_clearing_keys(
+    client: httpx.AsyncClient, settings, connection_tester: FakeConnectionTester,
+) -> None:
+    await _login(client, "ai-settings-keys-disabled@example.com")
+    assert (
+        await client.put(
+            "/api/v1/ai-settings/keys/openai", json={"api_key": "sk-private-value-123456"}
+        )
+    ).status_code == 200
+    disabled = await client.put(
+        "/api/v1/admin/ai-settings",
+        json={"allow_user_ai_keys": False, "allow_server_key_fallback": True},
+    )
+    assert disabled.status_code == 200
+    settings.openai_api_key = "sk-server-private-value-123456"
+    settings_response = await client.get("/api/v1/ai-settings")
+    assert settings_response.json()["allow_user_ai_keys"] is False
+    assert settings_response.json()["providers"]["openai"]["has_key"] is True
+
+    written = await client.put(
+        "/api/v1/ai-settings/keys/openrouter", json={"api_key": "sk-private-value-abcdef"}
+    )
+    cleared = await client.delete("/api/v1/ai-settings/keys/openai")
+    assert written.status_code == 422 and written.json()["detail"] == "USER_KEYS_DISABLED"
+    assert cleared.status_code == 422 and cleared.json()["detail"] == "USER_KEYS_DISABLED"
+    connection = await client.post("/api/v1/ai-settings/test-connection/chat")
+    assert connection.json() == {"ok": True, "error": None}
+    assert connection_tester.calls == [
+        ("openai", "chat", "gpt-6-luna", "sk-server-private-value-123456")
+    ]
+
+    async with user_session(user_id := (await client.get("/api/v1/users/me")).json()["id"]) as session:
+        user = await session.get(User, user_id)
+        assert user is not None
+        assert await instance_settings.user_keys_allowed(session) is False
 
 
 async def test_settings_rows_require_the_owner_context(client: httpx.AsyncClient) -> None:

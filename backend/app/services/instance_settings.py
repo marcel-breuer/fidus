@@ -13,6 +13,8 @@ from app.services import audit
 _REGISTRATION_KEY = "registration_mode"
 _MODES: tuple[str, ...] = get_args(RegistrationMode)
 _QUOTAS_KEY = "monthly_quotas"
+_ALLOW_USER_AI_KEYS_KEY = "allow_user_ai_keys"
+_ALLOW_SERVER_KEY_FALLBACK_KEY = "allow_server_key_fallback"
 
 
 @dataclass(frozen=True)
@@ -21,8 +23,74 @@ class MonthlyQuotas:
     monthly_transcription_minutes: int | None = None
 
 
+@dataclass(frozen=True)
+class AIKeySettings:
+    allow_user_ai_keys: bool = True
+    allow_server_key_fallback: bool = True
+
+
 class InvalidRegistrationModeError(ValueError):
     """Raised for a registration mode outside open, invite-only and closed."""
+
+
+async def get_ai_key_settings(session: AsyncSession) -> AIKeySettings:
+    """Return the persisted AI key policy, defaulting both switches to enabled."""
+    user_keys_row = await session.get(InstanceSetting, _ALLOW_USER_AI_KEYS_KEY)
+    fallback_row = await session.get(InstanceSetting, _ALLOW_SERVER_KEY_FALLBACK_KEY)
+    return AIKeySettings(
+        allow_user_ai_keys=user_keys_row is None or user_keys_row.value == "true",
+        allow_server_key_fallback=fallback_row is None or fallback_row.value == "true",
+    )
+
+
+async def user_keys_allowed(session: AsyncSession) -> bool:
+    return (await get_ai_key_settings(session)).allow_user_ai_keys
+
+
+async def server_key_fallback_allowed(session: AsyncSession) -> bool:
+    return (await get_ai_key_settings(session)).allow_server_key_fallback
+
+
+async def set_ai_key_settings(
+    session: AsyncSession,
+    admin: User,
+    settings: AIKeySettings,
+) -> AIKeySettings:
+    if not admin.is_superuser or not admin.is_active:
+        raise PermissionError("ADMIN_REQUIRED")
+    previous = await get_ai_key_settings(session)
+    if previous == settings:
+        return settings
+    values = {
+        _ALLOW_USER_AI_KEYS_KEY: settings.allow_user_ai_keys,
+        _ALLOW_SERVER_KEY_FALLBACK_KEY: settings.allow_server_key_fallback,
+    }
+    for key, enabled in values.items():
+        row = await session.get(InstanceSetting, key)
+        if row is None:
+            session.add(InstanceSetting(key=key, value=str(enabled).lower(), updated_by=admin.id))
+        else:
+            row.value = str(enabled).lower()
+            row.updated_by = admin.id
+    await audit.record(
+        session,
+        admin,
+        "admin.ai_key_settings.set",
+        "instance_setting",
+        None,
+        details={
+            "from": {
+                "allow_user_ai_keys": previous.allow_user_ai_keys,
+                "allow_server_key_fallback": previous.allow_server_key_fallback,
+            },
+            "to": {
+                "allow_user_ai_keys": settings.allow_user_ai_keys,
+                "allow_server_key_fallback": settings.allow_server_key_fallback,
+            },
+        },
+        actor="admin",
+    )
+    return settings
 
 
 async def get_registration_mode(session: AsyncSession) -> RegistrationMode:

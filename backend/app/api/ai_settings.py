@@ -30,6 +30,8 @@ class ProviderSettingsOut(BaseModel):
 class AISettingsOut(BaseModel):
     functions: dict[str, FunctionSettingsOut]
     providers: dict[str, ProviderSettingsOut]
+    allow_user_ai_keys: bool
+    allow_server_key_fallback: bool
 
 
 class FunctionSettingsIn(BaseModel):
@@ -50,7 +52,8 @@ class ProviderKeyOut(BaseModel):
 class ConnectionTestOut(BaseModel):
     ok: bool
     error: Literal[
-        "KEY_NOT_CONFIGURED", "PROVIDER_NOT_ALLOWED", "INVALID_API_KEY", "MODEL_UNAVAILABLE", "CONNECTION_FAILED"
+        "KEY_NOT_CONFIGURED", "USER_KEY_REQUIRED", "PROVIDER_NOT_ALLOWED",
+        "INVALID_API_KEY", "MODEL_UNAVAILABLE", "CONNECTION_FAILED"
     ] | None = None
 
 
@@ -118,7 +121,10 @@ async def delete_provider_key(
     user: User = Depends(current_active_user),
     session: AsyncSession = Depends(get_user_scoped_session),
 ) -> Response:
-    await ai_settings.clear_key(session, user, provider)
+    try:
+        await ai_settings.clear_key(session, user, provider)
+    except ai_settings.InvalidAISetting as exc:
+        raise _invalid_setting(exc) from exc
     return Response(status_code=204)
 
 
