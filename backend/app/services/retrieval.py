@@ -1,6 +1,7 @@
 """Hybrid, owner-scoped search over indexed document chunks."""
 
 from dataclasses import dataclass
+from html import escape
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import bindparam, text
@@ -97,3 +98,46 @@ async def search_knowledge(
         )
         for chunk_id, score in merged
     ]
+
+
+def build_context(
+    hits: list[Citation], *, minimum_score: float, character_limit: int, first_ref: int = 1,
+) -> tuple[str, list[dict[str, object]]]:
+    """Format bounded retrieved passages as untrusted context and citation sources."""
+    opening = '<retrieved_knowledge untrusted="true">\n'
+    closing = "\n</retrieved_knowledge>"
+    remaining = character_limit - len(opening) - len(closing)
+    passages: list[str] = []
+    sources: list[dict[str, object]] = []
+    for hit in hits:
+        if hit.score < minimum_score or remaining <= 0:
+            continue
+        ref = first_ref + len(sources)
+        header = f"[{ref}] {escape(hit.file_name, quote=False)} (position {hit.position}):\n"
+        separator = "\n\n" if passages else ""
+        snippet_budget = remaining - len(header) - len(separator)
+        snippet_chars = 0
+        encoded_chars = 0
+        for character in hit.snippet:
+            encoded_size = len(escape(character, quote=False))
+            if encoded_chars + encoded_size > snippet_budget:
+                break
+            encoded_chars += encoded_size
+            snippet_chars += 1
+        snippet = hit.snippet[:snippet_chars]
+        if not snippet:
+            continue
+        passages.append(f"{header}{escape(snippet, quote=False)}")
+        sources.append({
+            "type": "file", "file_name": hit.file_name, "node_id": hit.node_id or hit.document_id,
+            "folder_id": hit.folder_id, "version": hit.version, "position": hit.position,
+            "snippet": snippet, "source": hit.source, "memo_id": hit.memo_id, "ref": ref,
+        })
+        remaining -= len(separator) + len(header) + encoded_chars
+    if not passages:
+        return "", []
+    return (
+        opening
+        + "\n\n".join(passages)
+        + closing
+    ), sources

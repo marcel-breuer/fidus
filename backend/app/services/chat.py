@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pydantic import ValidationError
 from sqlalchemy import select
 
+from app.ai.config import get_model_config
 from app.ai.prompts import build_system_prompt
 from app.ai.providers import (
     ChatMessage,
@@ -28,6 +29,7 @@ from app.services import (
     conversations,
     knowledge,
     module_settings,
+    retrieval,
     usage,
 )
 from app.storage.base import Storage
@@ -36,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 HISTORY_CHARACTER_BUDGET = 24_000
 MAX_TOOL_ROUNDS = 4
+AUTOMATIC_RETRIEVAL_MINIMUM_QUERY_CHARACTERS = 20
 
 
 class NotFound(Exception):
@@ -140,6 +143,29 @@ def _number(output: agent_tools.ToolOutput, collected: list[dict]) -> dict:
     return output.data
 
 
+async def _automatic_knowledge_context(
+    user: User, query: str, embedder: EmbeddingProvider | None, enabled: bool, first_ref: int,
+) -> tuple[str, list[dict[str, object]]]:
+    if not enabled or embedder is None or len(query.strip()) < AUTOMATIC_RETRIEVAL_MINIMUM_QUERY_CHARACTERS:
+        return "", []
+    config = get_model_config().retrieval
+    try:
+        async with user_session(user.id) as session:
+            hits = await retrieval.search_knowledge(
+                session, user, query, embedder, top_k=config.top_k
+            )
+            await usage.add(session, user.id, {usage.EMBEDDING_CHUNKS: 1})
+    except Exception:
+        logger.warning("Automatic knowledge retrieval failed", exc_info=True)
+        return "", []
+    return retrieval.build_context(
+        hits,
+        minimum_score=config.minimum_score,
+        character_limit=config.context_character_limit,
+        first_ref=first_ref,
+    )
+
+
 async def run_chat_turn(
     user: User,
     conversation_id: str,
@@ -214,7 +240,12 @@ async def run_chat_turn(
             has_storage=storage is not None,
             has_attachments=bool(attachment_ids and stored is not None),
         )
-    system = build_system_prompt(about_me, master_prompt, knowledge_index)
+    retrieval_context, retrieval_sources = await _automatic_knowledge_context(
+        user, user_text, embedder, "files" in enabled_modules, len(attachment_sources) + 1
+    )
+    system = build_system_prompt(
+        about_me, master_prompt, knowledge_index, retrieved_context=retrieval_context
+    )
     history = build_history(rows)
     if decision_notice:
         history.append(ChatMessage(role="system", content=f"<action_outcome>{decision_notice}</action_outcome>"))
@@ -239,7 +270,7 @@ async def run_chat_turn(
         )
 
     answer: list[str] = []
-    sources: list[dict] = attachment_sources
+    sources: list[dict] = [*attachment_sources, *retrieval_sources]
     tool_log: list[dict] = []
     if action_knowledge_notice is not None:
         tool_log.append({
