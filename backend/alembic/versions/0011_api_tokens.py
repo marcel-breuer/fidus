@@ -1,9 +1,9 @@
 """Add personal access tokens with a hash-only lookup function."""
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
 
+from alembic import op
 from app.config import get_settings
 
 revision = "0011"

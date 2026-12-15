@@ -53,6 +53,10 @@ jobs:
         working-directory: backend
         run: pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
 
+      - name: Lint backend
+        working-directory: backend
+        run: ruff check .
+
       - name: Run backend test suite
         working-directory: backend
         run: pytest

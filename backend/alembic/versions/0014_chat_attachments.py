@@ -1,8 +1,8 @@
 """Store private chat message attachments."""
 
 import sqlalchemy as sa
-from alembic import op
 
+from alembic import op
 from app.config import get_settings
 
 revision = "0014"
@@ -23,7 +23,12 @@ def upgrade() -> None:
         "message_attachments",
         sa.Column("id", sa.String(26), primary_key=True),
         sa.Column("user_id", sa.String(26), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("conversation_id", sa.String(26), sa.ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "conversation_id",
+            sa.String(26),
+            sa.ForeignKey("conversations.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("message_id", sa.String(26), sa.ForeignKey("messages.id", ondelete="CASCADE")),
         sa.Column("filename", sa.String(255), nullable=False),
         sa.Column("mime_type", sa.String(100), nullable=False),

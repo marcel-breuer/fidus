@@ -1,9 +1,9 @@
 """Add OAuth clients, single-use authorization codes and scoped grants."""
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
 
+from alembic import op
 from app.config import get_settings
 
 revision = "0017"
@@ -45,7 +45,12 @@ def upgrade() -> None:
         "oauth_authorization_codes",
         sa.Column("id", sa.String(26), primary_key=True),
         sa.Column("user_id", sa.String(26), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("client_id", sa.String(64), sa.ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "client_id",
+            sa.String(64),
+            sa.ForeignKey("oauth_clients.client_id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("code_hash", sa.String(64), nullable=False, unique=True),
         sa.Column("redirect_uri", sa.Text(), nullable=False),
         sa.Column("resource", sa.String(500), nullable=False),
@@ -61,7 +66,12 @@ def upgrade() -> None:
         "oauth_grants",
         sa.Column("id", sa.String(26), primary_key=True),
         sa.Column("user_id", sa.String(26), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("client_id", sa.String(64), sa.ForeignKey("oauth_clients.client_id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "client_id",
+            sa.String(64),
+            sa.ForeignKey("oauth_clients.client_id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("resource", sa.String(500), nullable=False),
         sa.Column("scopes", postgresql.ARRAY(sa.String(50)), nullable=False),
         sa.Column("access_token_hash", sa.String(64), nullable=False, unique=True),
@@ -96,7 +106,9 @@ def upgrade() -> None:
     op.execute(f'GRANT EXECUTE ON FUNCTION authenticate_oauth_access(text, text) TO "{role}"')
     op.execute(
         """CREATE FUNCTION oauth_lookup_code(p_hash text)
-        RETURNS TABLE(code_id text, user_id text, client_id text, redirect_uri text, resource text, scopes text[], challenge text)
+        RETURNS TABLE(
+            code_id text, user_id text, client_id text, redirect_uri text, resource text, scopes text[], challenge text
+        )
         LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
             SELECT c.id, c.user_id, c.client_id, c.redirect_uri, c.resource, c.scopes, c.code_challenge
             FROM public.oauth_authorization_codes AS c

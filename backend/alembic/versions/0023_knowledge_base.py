@@ -195,7 +195,8 @@ def _write_page(
     connection.execute(
         sa.text(
             "INSERT INTO documents "
-            "(id, user_id, node_id, version_id, source, title, content, status, error_code, chunk_count, created_at, updated_at) "
+            "(id, user_id, node_id, version_id, source, title, content, status, error_code, chunk_count, "
+            "created_at, updated_at) "
             "VALUES (:id, :user_id, :node_id, :version_id, 'upload', :title, NULL, 'pending', NULL, 0, :now, :now) "
             "ON CONFLICT (id) DO NOTHING"
         ),

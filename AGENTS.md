@@ -44,6 +44,7 @@ Validation commands (once the stack exists):
 | Start / rebuild stack | `./start.sh` |
 | Validate Compose | `docker compose --env-file .env.example config --quiet` |
 | Backend tests | `docker compose exec backend pytest` |
+| Backend lint | `docker compose exec backend ruff check .` |
 | Targeted backend test | `docker compose exec backend pytest tests/test_tasks.py -k reminder` |
 | Migrations | `docker compose exec backend alembic upgrade head` |
 | New migration | `docker compose exec backend alembic revision --autogenerate -m "<message>"` |
