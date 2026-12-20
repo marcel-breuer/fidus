@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/marcel-breuer/fidus/compare/v1.6.0...v1.6.1) (2026-12-20)
+
+
+### Documentation
+
+* fix stale details in agent instructions ([#152](https://github.com/marcel-breuer/fidus/issues/152)) ([6754eff](https://github.com/marcel-breuer/fidus/commit/6754eff02dba0cc1e763bbf98c2f3ddb79eb33f2))
+
 ## [1.6.0](https://github.com/marcel-breuer/fidus/compare/v1.5.0...v1.6.0) (2026-12-15)
 
 
