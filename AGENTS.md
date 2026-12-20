@@ -27,13 +27,13 @@ Do not invent requirements. On conflicting instructions, report the conflict and
 - Frontend: SvelteKit, TypeScript, strict mode, accessible and mobile-first.
 - Database: PostgreSQL with pgvector and row-level security on every user-owned table; the application role has no superuser or `BYPASSRLS` rights. Schema changes only through Alembic migrations.
 - Queue and cache: Redis for background jobs and rate-limit counters.
-- Runtime: Docker Compose with `gateway` (Nginx), `frontend` (SvelteKit Node server), `backend`, `worker`, `db`, `redis`. Only the gateway publishes a host port. Deployment is supported only through this Docker configuration. Long-running work (transcription, indexing, reminders) runs in the worker.
+- Runtime: Docker Compose with `gateway` (Nginx), `frontend` (SvelteKit Node server), `backend`, `worker`, `scheduler`, `migrate` (runs Alembic on start), `db`, `redis`. Only the gateway publishes a host port. Deployment is supported only through this Docker configuration. Long-running work (transcription, indexing, reminders) runs in the worker.
 - Internal and external knowledge access (RAG, web search) goes through service boundaries so it can be tested with fakes.
 
 ## Docker first
 - Build, run and test inside Docker whenever possible. Inspect Dockerfiles and Compose files before changing them.
 - `./start.sh` is the single entry point for a local stack: checks Docker, creates `.env` with fresh secrets from `.env.example` if missing, validates the Compose file, builds and starts everything, waits for health.
-- Run Alembic migrations only inside the `backend` container.
+- Run Alembic migrations only inside Docker (the `migrate` service or the `backend` container).
 - Host commands are allowed only when Docker is unavailable; state the exception and the remaining risk.
 - Keep images multi-stage and minimal, run as non-root, add healthchecks, persist data in named volumes, never bake secrets into images.
 
@@ -45,7 +45,7 @@ Validation commands (once the stack exists):
 | Validate Compose | `docker compose --env-file .env.example config --quiet` |
 | Backend tests | `docker compose exec backend pytest` |
 | Backend lint | `docker compose exec backend ruff check .` |
-| Targeted backend test | `docker compose exec backend pytest tests/test_tasks.py -k reminder` |
+| Targeted backend test | `docker compose exec backend pytest tests/test_reminders.py -k <name>` |
 | Migrations | `docker compose exec backend alembic upgrade head` |
 | New migration | `docker compose exec backend alembic revision --autogenerate -m "<message>"` |
 | Frontend tests | `docker compose run --rm frontend-dev npm test` |
@@ -93,7 +93,7 @@ Validation commands (once the stack exists):
 
 ## CI/CD
 Pipeline is intentionally minimal: unit tests, releases, tags.
-- `quality-gates.yml` (PR and push to `main`): backend tests and frontend tests.
+- `quality-gates.yml` (PR and push to `main`): backend (`ruff check .`, `pytest`, committed `frontend/openapi.json` current) and frontend (`npm ci`, generated `src/lib/api/schema.d.ts` current, `npm run check`, `npm test`, `npm run build`).
 - `release-please.yml` (push to `main`): release PR, tags, GitHub releases; changelog from Conventional Commits.
 
 **Rule: run every pipeline step locally before opening a PR** and report the exact commands and results in the PR description. Report steps that cannot run and why.
