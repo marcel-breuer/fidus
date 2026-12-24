@@ -26,7 +26,9 @@ jobs:
           POSTGRES_DB: fidus
         ports:
           - 5432:5432
+        # In memory: the suite truncates all tables before each test, and the data is disposable.
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U fidus -d fidus"
           --health-interval 5s
           --health-timeout 3s
@@ -60,7 +62,7 @@ jobs:
 
       - name: Run backend test suite
         working-directory: backend
-        run: pytest
+        run: pytest --durations=40
 
       - name: Check committed OpenAPI schema is current
         working-directory: backend
