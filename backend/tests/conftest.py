@@ -3,9 +3,11 @@ database `<name>_test` on the same server through the owner role, migrate it wit
 the real Alembic migrations and connect as a test-specific application role."""
 
 import asyncio
+import functools
 import os
 from collections.abc import AsyncIterator
 
+import fastapi_users.password
 import httpx
 import pytest
 import pytest_asyncio
@@ -35,6 +37,11 @@ os.environ.setdefault("SECRET_KEY", "test-secret-key-for-pytest-only")
 os.environ.setdefault("SECRET_ENCRYPTION_KEY", Fernet.generate_key().decode("ascii"))
 os.environ["REGISTRATION_MODE"] = "open"
 os.environ["APP_URL"] = "http://localhost:8080"
+
+# Production Argon2 settings use 64 MiB per hash. Tests check behavior, not hash strength.
+fastapi_users.password.Argon2Hasher = functools.partial(
+    fastapi_users.password.Argon2Hasher, time_cost=1, memory_cost=8, parallelism=1
+)
 
 from app.ai.deps import (  # noqa: E402
     get_chat_provider,
