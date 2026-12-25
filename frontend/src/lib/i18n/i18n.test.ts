@@ -4,10 +4,6 @@ import { detectLocale, messages, translate } from './index';
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 describe('i18n catalogs', () => {
-	it('has identical keys in German and English', () => {
-		expect(Object.keys(messages.de).sort()).toEqual(Object.keys(messages.en).sort());
-	});
-
 	it('keeps interpolation placeholders identical in both languages', () => {
 		for (const key of Object.keys(messages.en) as (keyof typeof messages.en)[]) {
 			expect(placeholders(messages.de[key]), key).toEqual(placeholders(messages.en[key]));

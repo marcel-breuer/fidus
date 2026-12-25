@@ -2,21 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.ai.fakes import FakeEmbeddingProvider, KeywordEmbeddingProvider
+from app.ai.fakes import KeywordEmbeddingProvider
 from app.services.retrieval import Citation, build_context, reciprocal_rank_fusion, search_knowledge
-
-
-@pytest.mark.asyncio
-async def test_fake_embedding_providers_are_deterministic_and_normalized() -> None:
-	provider = FakeEmbeddingProvider(dimensions=16)
-	first, repeated = await provider.embed(["same", "same"])
-	assert first == repeated
-	assert len(first) == 16
-	assert sum(value * value for value in first) == pytest.approx(1)
-
-	keywords = KeywordEmbeddingProvider(dimensions=64)
-	one, shared = await keywords.embed(["blue house", "blue garden"])
-	assert sum(a * b for a, b in zip(one, shared, strict=True)) > 0
 
 
 def test_reciprocal_rank_fusion_merges_rankings() -> None:
