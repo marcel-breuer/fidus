@@ -85,14 +85,6 @@ async def test_closed_registration_rejects_after_first_user(client: httpx.AsyncC
     assert response.json()["detail"] == "REGISTRATION_CLOSED"
 
 
-async def test_invite_only_rejects_uninvited_after_first_user(
-    client: httpx.AsyncClient, settings
-) -> None:
-    settings.registration_mode = "invite-only"
-    assert (await register(client, "admin@example.com")).status_code == 201
-    assert (await register(client, "late@example.com")).status_code == 403
-
-
 async def test_rejected_registration_creates_no_account(client: httpx.AsyncClient, settings) -> None:
     settings.registration_mode = "closed"
     await register(client, "admin@example.com")

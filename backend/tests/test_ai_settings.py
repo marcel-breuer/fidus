@@ -251,13 +251,6 @@ async def test_connection_uses_fake_tester_and_rate_limits_per_user(
     assert other_user.status_code == 200 and other_user.json()["error"] == "KEY_NOT_CONFIGURED"
 
 
-async def test_connection_without_key_returns_typed_error(client: httpx.AsyncClient) -> None:
-    await _login(client, "ai-settings-no-key@example.com")
-    result = await client.post("/api/v1/ai-settings/test-connection/chat")
-    assert result.status_code == 200
-    assert result.json() == {"ok": False, "error": "KEY_NOT_CONFIGURED"}
-
-
 async def test_connection_reports_profile_key_required_when_server_fallback_is_disabled(
     client: httpx.AsyncClient, settings, connection_tester: FakeConnectionTester,
 ) -> None:

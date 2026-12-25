@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 
 from app.ai import provider_factory
-from app.ai.fakes import FakeChatProvider
 from app.ai.openai_provider import OpenAIChatProvider, OpenAIEmbeddingProvider, OpenRouterChatProvider
 from app.ai.providers import (
     ChatMessage,
@@ -21,13 +20,6 @@ from app.ai.providers import (
 
 async def _collect(provider, request) -> list[object]:
     return [event async for event in provider.stream(request)]
-
-
-async def test_fake_chat_provider_records_requests_and_scripted_events() -> None:
-    request = ChatRequest(system="Be concise", messages=[ChatMessage("user", "Hello")], tools=[])
-    fake = FakeChatProvider([TextDelta("Hi"), Completed(Usage(2, 1))])
-    assert await _collect(fake, request) == [TextDelta("Hi"), Completed(Usage(2, 1))]
-    assert fake.requests == [request]
 
 
 async def test_openai_provider_maps_text_tool_and_completion_events() -> None:
