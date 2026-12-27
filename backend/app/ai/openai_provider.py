@@ -215,14 +215,17 @@ class OpenAITranscriptionProvider:
     async def transcribe(self, audio: bytes, filename: str, language: str | None = None) -> str:
         kwargs: dict[str, Any] = {}
         if language:
-            kwargs["language"] = language
+            if self.model == "gpt-transcribe":
+                kwargs["extra_body"] = {"languages": [language]}
+            else:
+                kwargs["language"] = language
         response = await self.client.audio.transcriptions.create(
             model=self.model,
             file=(filename, audio),
-            response_format="text",
+            response_format="json",
             **kwargs,
         )
-        return (response if isinstance(response, str) else response.text).strip()
+        return response.text.strip()
 
 
 def create_openai_transcription_provider(
@@ -282,6 +285,8 @@ class OpenAISpeechProvider:
                 if event.type == "response.output_audio.delta":
                     pcm.extend(base64.b64decode(event.delta))
                 elif event.type == "response.done":
+                    if event.response.status != "completed":
+                        raise RuntimeError("Speech synthesis failed")
                     break
                 elif event.type == "error":
                     raise RuntimeError("Speech synthesis failed")

@@ -9,6 +9,7 @@ from app.ai.config import get_context_window, get_model_config
 from app.db.models import AIFunction, AIProvider, User, UserAIFunction, UserAIKey, UserEmbeddingIndex
 from app.db.session import system_session, user_session
 from app.services import ai_settings, instance_settings
+from app.services.ai_settings import DefaultConnectionTester
 from tests.conftest import FakeConnectionTester
 from tests.helpers import PASSWORD, register
 
@@ -42,6 +43,91 @@ async def test_openrouter_speech_connection_test_uses_published_voice() -> None:
             "response_format": "pcm",
         }),
     ]
+
+
+@pytest.mark.parametrize("function", [AIFunction.CHAT, AIFunction.SUMMARY])
+async def test_openai_connection_test_uses_responses_api(function: AIFunction) -> None:
+    calls: list[dict[str, object]] = []
+
+    class Responses:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+
+    client = SimpleNamespace(responses=Responses())
+    await DefaultConnectionTester().test(AIProvider.OPENAI, function, "gpt-6-luna", client)
+    assert calls == [{"model": "gpt-6-luna", "input": "Reply with OK.", "max_output_tokens": 16}]
+
+
+async def test_openai_vision_connection_test_uses_responses_image_input() -> None:
+    calls: list[dict[str, object]] = []
+
+    class Responses:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+
+    client = SimpleNamespace(responses=Responses())
+    await DefaultConnectionTester().test(AIProvider.OPENAI, AIFunction.VISION, "vision-model", client)
+    call = calls[0]
+    assert call["model"] == "vision-model" and call["max_output_tokens"] == 16
+    assert call["input"][0]["content"][0] == {"type": "input_text", "text": "Describe this image in one word."}
+    assert call["input"][0]["content"][1]["type"] == "input_image"
+
+
+async def test_openrouter_chat_connection_test_uses_sixteen_output_tokens() -> None:
+    calls: list[dict[str, object]] = []
+
+    class Completions:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
+    await DefaultConnectionTester().test(AIProvider.OPENROUTER, AIFunction.CHAT, "router/model", client)
+    assert calls[0]["model"] == "router/model" and calls[0]["max_tokens"] == 16
+
+
+async def test_transcription_connection_test_requests_json() -> None:
+    calls: list[dict[str, object]] = []
+
+    class Transcriptions:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+
+    client = SimpleNamespace(audio=SimpleNamespace(transcriptions=Transcriptions()))
+    await DefaultConnectionTester().test(AIProvider.OPENAI, AIFunction.TRANSCRIPTION, "gpt-transcribe", client)
+    assert calls[0]["response_format"] == "json"
+
+
+@pytest.mark.parametrize("status", ["failed", "incomplete", "cancelled"])
+async def test_realtime_connection_test_rejects_non_completed_status(status: str) -> None:
+    class Connection:
+        session = SimpleNamespace(update=_return_none)
+        conversation = SimpleNamespace(item=SimpleNamespace(create=_return_none))
+        response = SimpleNamespace(create=_return_none)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def __aiter__(self):
+            async def events():
+                yield SimpleNamespace(type="response.done", response=SimpleNamespace(status=status))
+
+            return events()
+
+    def connect(model: str) -> Connection:
+        return Connection()
+
+    with pytest.raises(RuntimeError, match="Connection failed"):
+        client = SimpleNamespace(realtime=SimpleNamespace(connect=connect))
+        await DefaultConnectionTester().test(
+            AIProvider.OPENAI, AIFunction.SPEECH, "realtime-model", client
+        )
+
+
+async def _return_none(**kwargs):
+    return None
 
 
 async def _login(client: httpx.AsyncClient, email: str) -> str:

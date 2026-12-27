@@ -329,13 +329,31 @@ async def test_openai_transcription_provider_uses_configured_model() -> None:
     class Transcriptions:
         async def create(self, **kwargs):
             calls.append(kwargs)
-            return " hello world \n"
+            return SimpleNamespace(text=" hello world \n")
 
     client = SimpleNamespace(audio=SimpleNamespace(transcriptions=Transcriptions()))
     text = await OpenAITranscriptionProvider(client).transcribe(b"bytes", "a.mp3", "de")
     assert text == "hello world"
-    assert calls[0]["model"] == "gpt-transcribe" and calls[0]["language"] == "de"
+    assert calls[0]["model"] == "gpt-transcribe"
+    assert calls[0]["extra_body"] == {"languages": ["de"]}
+    assert "language" not in calls[0]
+    assert calls[0]["response_format"] == "json"
     assert calls[0]["file"] == ("a.mp3", b"bytes")
+
+
+async def test_openai_transcription_provider_keeps_language_for_other_models() -> None:
+    calls: list[dict[str, object]] = []
+
+    class Transcriptions:
+        async def create(self, **kwargs):
+            calls.append(kwargs)
+            return SimpleNamespace(text=" hello ")
+
+    client = SimpleNamespace(audio=SimpleNamespace(transcriptions=Transcriptions()))
+    assert await OpenAITranscriptionProvider(client, "whisper-1").transcribe(b"bytes", "a.mp3", "de") == "hello"
+    assert calls[0]["language"] == "de"
+    assert calls[0]["response_format"] == "json"
+    assert "extra_body" not in calls[0]
 
 
 async def test_openai_speech_provider_collects_pcm_into_wav() -> None:
@@ -364,7 +382,7 @@ async def test_openai_speech_provider_collects_pcm_into_wav() -> None:
                 yield SimpleNamespace(type="response.created")
                 for pcm in (b"\x01\x00\x02\x00", b"\x03\x00"):
                     yield SimpleNamespace(type="response.output_audio.delta", delta=base64.b64encode(pcm).decode())
-                yield SimpleNamespace(type="response.done")
+                yield SimpleNamespace(type="response.done", response=SimpleNamespace(status="completed"))
                 yield SimpleNamespace(type="response.output_audio.delta", delta=base64.b64encode(b"zz").decode())
 
             return events()
@@ -384,6 +402,38 @@ async def test_openai_speech_provider_collects_pcm_into_wav() -> None:
     assert names == ["session", "item", "response"]
     assert sent[0][1]["session"]["output_modalities"] == ["audio"]
     assert sent[1][1]["item"]["content"][0]["text"] == "Hi"
+
+
+async def _noop(**kwargs) -> None:
+    return None
+
+
+async def test_openai_speech_provider_rejects_incomplete_response_after_audio_delta() -> None:
+    class Connection:
+        session = SimpleNamespace(update=_noop)
+        conversation = SimpleNamespace(item=SimpleNamespace(create=_noop))
+        response = SimpleNamespace(create=_noop)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        def __aiter__(self):
+            async def events():
+                yield SimpleNamespace(
+                    type="response.output_audio.delta", delta=base64.b64encode(b"partial").decode()
+                )
+                yield SimpleNamespace(type="response.done", response=SimpleNamespace(status="incomplete"))
+
+            return events()
+
+    def connect(model: str) -> Connection:
+        return Connection()
+
+    with pytest.raises(RuntimeError, match="Speech synthesis failed"):
+        await OpenAISpeechProvider(SimpleNamespace(realtime=SimpleNamespace(connect=connect))).synthesize("Hi")
 
 
 async def test_stale_transcriptions_are_requeued_once_and_only_for_owner(
