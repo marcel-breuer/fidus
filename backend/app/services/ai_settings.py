@@ -46,27 +46,45 @@ class DefaultConnectionTester:
 
     async def test(self, provider: AIProvider, function: AIFunction, model: str, client: Any) -> None:
         if function in {AIFunction.CHAT, AIFunction.SUMMARY}:
-            await client.chat.completions.create(
-                model=model,
-                messages=[{"role": "user", "content": "Reply with OK."}],
-                max_tokens=1,
-            )
+            if provider is AIProvider.OPENROUTER:
+                await client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": "Reply with OK."}],
+                    max_tokens=16,
+                )
+            else:
+                await client.responses.create(
+                    model=model, input="Reply with OK.", max_output_tokens=16
+                )
         elif function is AIFunction.VISION:
             pixel = "data:image/png;base64," + base64.b64encode(
                 b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
                 b"\x00\x00\x00\x0bIDAT\x08\xd7c\xf8\x0f\x00\x01\x01\x01\x00\x18\xdd\x8d\xb1\x00\x00\x00\x00IEND\xaeB`\x82"
             ).decode("ascii")
-            await client.chat.completions.create(
-                model=model,
-                messages=[{
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": "Describe this image in one word."},
-                        {"type": "image_url", "image_url": {"url": pixel}},
-                    ],
-                }],
-                max_tokens=1,
-            )
+            if provider is AIProvider.OPENROUTER:
+                await client.chat.completions.create(
+                    model=model,
+                    messages=[{
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "Describe this image in one word."},
+                            {"type": "image_url", "image_url": {"url": pixel}},
+                        ],
+                    }],
+                    max_tokens=16,
+                )
+            else:
+                await client.responses.create(
+                    model=model,
+                    input=[{
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": "Describe this image in one word."},
+                            {"type": "input_image", "image_url": pixel},
+                        ],
+                    }],
+                    max_output_tokens=16,
+                )
         elif function is AIFunction.EMBEDDING:
             arguments: dict[str, Any] = {"model": model, "input": ["test"]}
             if provider is AIProvider.OPENAI:
@@ -85,7 +103,7 @@ class DefaultConnectionTester:
             await client.audio.transcriptions.create(
                 model=model,
                 file=("connection-test.wav", audio.getvalue()),
-                response_format="text",
+                response_format="json",
             )
         elif function is AIFunction.SPEECH:
             if provider is AIProvider.OPENROUTER:
@@ -105,7 +123,7 @@ class DefaultConnectionTester:
                     await connection.response.create()
                     async for event in connection:
                         if event.type in {"response.done", "error"}:
-                            if event.type == "error":
+                            if event.type == "error" or event.response.status != "completed":
                                 raise RuntimeError("Connection failed")
                             break
         elif function is AIFunction.WEB_SEARCH:
