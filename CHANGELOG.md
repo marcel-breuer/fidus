@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.6.2](https://github.com/marcel-breuer/fidus/compare/v1.6.1...v1.6.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **ai:** align provider requests with API contracts ([5497a51](https://github.com/marcel-breuer/fidus/commit/5497a51a1e2b79c339930203807e3bb7c0b02f41))
+* **ai:** align provider requests with API contracts ([6f96746](https://github.com/marcel-breuer/fidus/commit/6f9674690a7260e9f9a7999cf6c67722a4ab5d60))
+* **ai:** repair OpenRouter speech and web search adapters ([3062ee2](https://github.com/marcel-breuer/fidus/commit/3062ee2e6eef7912234f483d83d362536d962a3e))
+* **ai:** repair OpenRouter speech and web search adapters ([c6d314b](https://github.com/marcel-breuer/fidus/commit/c6d314bcacab44c07e9175ccf43c19fe337a5c2e))
+
 ## [1.6.1](https://github.com/marcel-breuer/fidus/compare/v1.6.0...v1.6.1) (2026-12-20)
 
 
