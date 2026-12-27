@@ -243,6 +243,19 @@ SPEECH_INSTRUCTIONS = (
 )
 
 
+async def openrouter_speech_voice(client: Any, model: str) -> str | None:
+    """Return the first voice published for a model, if the model publishes voices."""
+    response = await client.get(f"/audio/speech/models/{model}", cast_to=dict)
+    for modality in response.get("output_modalities", []):
+        if modality.get("type") != "speech":
+            continue
+        voice = modality.get("supported_parameters", {}).get("voice", {})
+        values = voice.get("values") if voice.get("type") == "enum" else None
+        if isinstance(values, list):
+            return next((value for value in values if isinstance(value, str)), None)
+    return None
+
+
 class OpenAISpeechProvider:
     """Speech synthesis over the Realtime API.
 
@@ -299,20 +312,26 @@ def create_openai_speech_provider(
 class OpenRouterSpeechProvider:
     """Use OpenRouter's speech endpoint and return the WAV shape required by services."""
 
-    def __init__(self, client: Any, model: str, voice: str = "alloy") -> None:
+    def __init__(self, client: Any, model: str) -> None:
         self.client = client
         self.model = model
-        self.voice = voice
 
     async def synthesize(self, text: str) -> bytes:
+        voice = await openrouter_speech_voice(self.client, self.model)
+        arguments: dict[str, Any] = {
+            "model": self.model, "input": text, "response_format": "pcm"
+        }
+        if voice is not None:
+            arguments["voice"] = voice
         response = await self.client.audio.speech.create(
-            model=self.model, input=text, voice=self.voice, response_format="pcm"
+            **arguments
         )
         pcm = await response.aread() if hasattr(response, "aread") else response.read()
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)
+            # shortcut: 44.1 kHz HeyGen output is currently labelled as 24 kHz mono PCM.
             wav.setframerate(24000)
             wav.writeframes(pcm)
         return buffer.getvalue()
@@ -332,13 +351,17 @@ class OpenRouterWebSearch:
             plugins=[{"id": "web"}],
         )
         message = response.choices[0].message
-        raw_sources = getattr(message, "citations", None) or []
-        sources = [
-            WebSource(title=getattr(item, "title", None) or getattr(item, "url", ""),
-                      url=getattr(item, "url", ""))
-            for item in raw_sources if getattr(item, "url", None)
-        ]
-        return WebSearchResult(answer=(getattr(message, "content", None) or "").strip(), sources=sources)
+        sources: dict[str, WebSource] = {}
+        for annotation in getattr(message, "annotations", None) or []:
+            if getattr(annotation, "type", None) != "url_citation":
+                continue
+            citation = getattr(annotation, "url_citation", None)
+            url = getattr(citation, "url", None)
+            if url and url not in sources:
+                sources[url] = WebSource(title=getattr(citation, "title", None) or url, url=url)
+        return WebSearchResult(
+            answer=(getattr(message, "content", None) or "").strip(), sources=list(sources.values())
+        )
 class OpenAIWebSearch:
     """Web search through the Responses API `web_search` tool, with an injected client."""
 

@@ -4,7 +4,12 @@ from types import SimpleNamespace
 import pytest
 
 from app.ai import provider_factory
-from app.ai.openai_provider import OpenAIChatProvider, OpenAIEmbeddingProvider, OpenRouterChatProvider
+from app.ai.openai_provider import (
+    OpenAIChatProvider,
+    OpenAIEmbeddingProvider,
+    OpenRouterChatProvider,
+    OpenRouterSpeechProvider,
+)
 from app.ai.providers import (
     ChatMessage,
     ChatRequest,
@@ -194,6 +199,57 @@ async def test_openrouter_chat_maps_unsupported_tools_to_typed_capability_error(
     )
     with pytest.raises(ProviderCapabilityError):
         await _collect(OpenRouterChatProvider(client, "vendor/model"), request)
+
+
+@pytest.mark.parametrize(
+    ("parameters", "expected_voice"),
+    [
+        ({"voice": {"type": "enum", "values": ["Zephyr", "Puck"]}}, "Zephyr"),
+        ({"voice": {"type": "unknown"}}, None),
+        ({}, None),
+    ],
+)
+async def test_openrouter_speech_uses_first_published_voice_or_omits_it(parameters, expected_voice) -> None:
+    class Response:
+        async def aread(self) -> bytes:
+            return b"\x00\x00"
+
+    class Speech:
+        def __init__(self) -> None:
+            self.kwargs = None
+
+        async def create(self, **kwargs):
+            self.kwargs = kwargs
+            return Response()
+
+    class Client:
+        def __init__(self) -> None:
+            self.audio = SimpleNamespace(speech=Speech())
+            self.get_calls = []
+
+        async def get(self, path, *, cast_to):
+            self.get_calls.append((path, cast_to))
+            return {"output_modalities": [{"type": "speech", "supported_parameters": parameters}]}
+
+    client = Client()
+    await OpenRouterSpeechProvider(client, "google/gemini-3.8-flash-lite-tts").synthesize("Hello")
+    assert client.get_calls[0][0] == "/audio/speech/models/google/gemini-3.8-flash-lite-tts"
+    assert client.get_calls[0][1] is dict
+    assert client.audio.speech.kwargs == {
+        "model": "google/gemini-3.8-flash-lite-tts",
+        "input": "Hello",
+        "response_format": "pcm",
+        **({"voice": expected_voice} if expected_voice else {}),
+    }
+
+
+async def test_openrouter_speech_model_lookup_failure_is_propagated() -> None:
+    class Client:
+        async def get(self, path, *, cast_to):
+            raise RuntimeError("lookup failed")
+
+    with pytest.raises(RuntimeError, match="lookup failed"):
+        await OpenRouterSpeechProvider(Client(), "vendor/model").synthesize("Hello")
 
 
 async def test_openai_embeddings_batch_at_64_and_preserve_order() -> None:

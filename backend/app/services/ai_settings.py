@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.config import get_model_config
+from app.ai.openai_provider import openrouter_speech_voice
 from app.ai.providers import ProviderUnavailable, UserKeyRequired
 from app.db.models import AIFunction, AIProvider, User, UserAIFunction, UserAIKey
 from app.services import audit, instance_settings, secrets
@@ -107,9 +108,11 @@ class DefaultConnectionTester:
             )
         elif function is AIFunction.SPEECH:
             if provider is AIProvider.OPENROUTER:
-                await client.audio.speech.create(
-                    model=model, input="OK.", voice="alloy", response_format="pcm"
-                )
+                voice = await openrouter_speech_voice(client, model)
+                arguments: dict[str, Any] = {"model": model, "input": "OK.", "response_format": "pcm"}
+                if voice is not None:
+                    arguments["voice"] = voice
+                await client.audio.speech.create(**arguments)
             else:
                 async with client.realtime.connect(model=model) as connection:
                     await connection.session.update(session={

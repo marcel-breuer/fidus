@@ -1,6 +1,6 @@
 from types import SimpleNamespace as NS
 
-from app.ai.openai_provider import OpenAIChatProvider, OpenAIWebSearch
+from app.ai.openai_provider import OpenAIChatProvider, OpenAIWebSearch, OpenRouterWebSearch
 from app.ai.providers import ChatMessage, ChatRequest, ToolCall, ToolSpec
 
 
@@ -36,6 +36,28 @@ async def test_openai_web_search_uses_hosted_tool_and_extracts_citations() -> No
 async def test_openai_web_search_tolerates_empty_output() -> None:
     result = await OpenAIWebSearch(NS(responses=FakeResponses(NS(output=None)))).search("x")
     assert result.answer == "" and result.sources == []
+
+
+async def test_openrouter_web_search_extracts_deduplicated_url_citation_annotations() -> None:
+    response = NS(choices=[NS(message=NS(
+        content="Answer.",
+        annotations=[
+            NS(type="url_citation", url_citation=NS(url="https://a.test", title="A")),
+            NS(type="url_citation", url_citation=NS(url="https://a.test", title="Duplicate")),
+            NS(type="url_citation", url_citation=NS(url="https://b.test", title=None)),
+            NS(type="other", url_citation=NS(url="https://ignored.test", title="Ignored")),
+        ],
+        citations=[NS(url="https://legacy.test", title="Legacy")],
+    ))])
+    completions = FakeResponses(response)
+    result = await OpenRouterWebSearch(
+        NS(chat=NS(completions=completions)), "openai/gpt-6-luna"
+    ).search("query")
+    assert result.answer == "Answer."
+    assert [(source.title, source.url) for source in result.sources] == [
+        ("A", "https://a.test"),
+        ("https://b.test", "https://b.test"),
+    ]
 
 
 async def test_chat_provider_sends_tools_and_tool_history() -> None:

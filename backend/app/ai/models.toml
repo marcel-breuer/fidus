@@ -13,18 +13,19 @@ history_character_cap = 100000
 # Unknown or user-selected model IDs use the conservative 8,192-token fallback.
 [context_windows]
 "gpt-6-luna" = 1050000
+"openai/gpt-6-luna" = 1050000
 "gpt-4o" = 128000
 "gpt-4o-mini" = 128000
 "openai/gpt-4o" = 128000
 "openai/gpt-4o-mini" = 128000
 
 [openrouter]
-chat = "openai/gpt-4o"
-vision = "openai/gpt-4o"
-summary = "openai/gpt-4o-mini"
+chat = "openai/gpt-6-luna"
+vision = "openai/gpt-6-luna"
+summary = "openai/gpt-6-luna"
 embedding = "openai/text-embedding-3-small"
 transcription = "openai/whisper-large-v3"
-speech = "openai/gpt-4o-mini-tts-2025-12-15"
+speech = "google/gemini-3.8-flash-lite-tts"
 
 [retrieval]
 chunk_size_chars = 1200
