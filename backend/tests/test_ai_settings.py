@@ -5,12 +5,43 @@ import pytest
 from sqlalchemy import select, text
 
 from app.ai import provider_factory
-from app.ai.config import get_model_config
+from app.ai.config import get_context_window, get_model_config
 from app.db.models import AIFunction, AIProvider, User, UserAIFunction, UserAIKey, UserEmbeddingIndex
 from app.db.session import system_session, user_session
 from app.services import ai_settings, instance_settings
 from tests.conftest import FakeConnectionTester
 from tests.helpers import PASSWORD, register
+
+
+async def test_openrouter_speech_connection_test_uses_published_voice() -> None:
+    calls = []
+
+    class Client:
+        async def get(self, path, *, cast_to):
+            calls.append(("get", path))
+            return {"output_modalities": [{
+                "type": "speech",
+                "supported_parameters": {"voice": {"type": "enum", "values": ["Zephyr"]}},
+            }]}
+
+        class Speech:
+            async def create(self, **kwargs):
+                calls.append(("speech", kwargs))
+
+        audio = SimpleNamespace(speech=Speech())
+
+    await ai_settings.DefaultConnectionTester().test(
+        AIProvider.OPENROUTER, AIFunction.SPEECH, "google/gemini-3.8-flash-lite-tts", Client()
+    )
+    assert calls == [
+        ("get", "/audio/speech/models/google/gemini-3.8-flash-lite-tts"),
+        ("speech", {
+            "model": "google/gemini-3.8-flash-lite-tts",
+            "input": "OK.",
+            "voice": "Zephyr",
+            "response_format": "pcm",
+        }),
+    ]
 
 
 async def _login(client: httpx.AsyncClient, email: str) -> str:
@@ -26,6 +57,12 @@ async def _login(client: httpx.AsyncClient, email: str) -> str:
 async def test_defaults_updates_and_reset_are_available_without_returning_keys(
     client: httpx.AsyncClient,
 ) -> None:
+    router_defaults = get_model_config().openrouter
+    assert router_defaults.chat == "openai/gpt-6-luna"
+    assert router_defaults.vision == "openai/gpt-6-luna"
+    assert router_defaults.summary == "openai/gpt-6-luna"
+    assert router_defaults.speech == "google/gemini-3.8-flash-lite-tts"
+    assert get_context_window("openai/gpt-6-luna") == get_context_window("gpt-6-luna")
     await _login(client, "ai-settings-defaults@example.com")
     defaults = (await client.get("/api/v1/ai-settings")).json()
     assert set(defaults["functions"]) == {item.value for item in AIFunction}
