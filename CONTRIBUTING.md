@@ -31,5 +31,16 @@ docker compose run --rm frontend-dev npm run build
 ./scripts/api-client.sh check
 ```
 
+## Frontend, API client and dependencies
+The frontend UI is built from [shadcn-svelte](https://shadcn-svelte.com) components (Tailwind CSS v4, bits-ui) under `frontend/src/lib/components/ui`, themed with the glass design in `frontend/src/app.css` (accent `#A4DDF5`, dark mode follows the system setting). New UI elements come from shadcn-svelte first: `cd frontend && npx shadcn-svelte add <component>` (see `components.json`), then adjust the glass classes if needed. The generated imports use the `#lib` alias. App-specific compositions built on those components (sidebar navigation, reminder banner, module icons, `ConfirmDialog` for destructive actions) live in `frontend/src/lib/components/app`. The glass look comes from the `glass-panel`, `glass-chrome`, `glass-inset`, `glass-control` and `glass-dialog` utility classes and the `--glass-*` tokens in `app.css`; the `markdown` class styles rendered chat Markdown.
+
+The frontend uses a shared typed `openapi-fetch` client for browser and server API requests; its schema types come from `frontend/src/lib/api/schema.d.ts`. After changing backend API models, run `./scripts/api-client.sh` to regenerate `frontend/openapi.json` (exported from the backend) and `frontend/src/lib/api/schema.d.ts` (types generated from it) and commit both. `./scripts/api-client.sh check` regenerates them and fails if they differ from the committed files; CI runs it.
+
+The backend tests create a scratch database named `<POSTGRES_DB>_test` and never touch the data database. They need the Postgres role in `DATABASE_OWNER_URL` to be allowed to create databases and roles (the bundled `db` service qualifies).
+
+`BACKEND_INSTALL_DEV=false` in `.env` builds the backend image without pytest.
+
+Backend dependencies are pinned with hashes in `backend/requirements.lock` (runtime) and `backend/requirements-dev.lock` (runtime plus tests); the image and CI install exactly those. After changing `backend/pyproject.toml`, run `./scripts/update-python-lock.sh` (needs Docker), review the diff and commit the lock files with the change.
+
 ## License
 By submitting a contribution you agree it may be distributed under the [MIT License](LICENSE).
