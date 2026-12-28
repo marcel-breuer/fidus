@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.3](https://github.com/marcel-breuer/fidus/compare/v1.6.2...v1.6.3) (2026-12-27)
+
+
+### Documentation
+
+* rewrite the README for new users ([#163](https://github.com/marcel-breuer/fidus/issues/163)) ([c671443](https://github.com/marcel-breuer/fidus/commit/c671443f98522876e04fba25c9cf83bb488e5c1b))
+
 ## [1.6.2](https://github.com/marcel-breuer/fidus/compare/v1.6.1...v1.6.2) (2026-12-27)
 
 
