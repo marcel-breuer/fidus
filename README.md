@@ -8,6 +8,11 @@ Fidus is a self-hosted personal assistant that brings chat, tasks, files, and au
 
 Fidus supports several users on one server. AI requests go to OpenAI or OpenRouter with your own API key.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.webp">
+  <img src="docs/images/chat-light.webp" alt="Fidus chat answering a question about a trip from open tasks and two files, with the sources listed below the answer">
+</picture>
+
 ## Features
 
 - **Chat:** streaming answers with sources, web search, attachments, dictation, and read-aloud. Under the ask-before-write policy, the assistant waits for your approval before it changes anything.
@@ -20,6 +25,14 @@ Fidus supports several users on one server. AI requests go to OpenAI or OpenRout
 - **Integrations:** a versioned REST API, and an MCP server with OAuth 2.1 or personal access tokens.
 
 The interface is available in English and German.
+
+## Screenshots
+
+All screenshots show demo data.
+
+| Approve changes | Search files | Manage tasks |
+| --- | --- | --- |
+| [![Chat asking for confirmation before it creates a task](docs/images/approval.webp)](docs/images/approval.webp) | [![File search listing matching passages from several Markdown files](docs/images/files.webp)](docs/images/files.webp) | [![Task list with notes, due dates, and a form for new tasks](docs/images/tasks.webp)](docs/images/tasks.webp) |
 
 ## Quick start
 
