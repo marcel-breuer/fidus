@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.4](https://github.com/marcel-breuer/fidus/compare/v1.6.3...v1.6.4) (2026-12-28)
+
+
+### Documentation
+
+* add product screenshots to the README ([#166](https://github.com/marcel-breuer/fidus/issues/166)) ([b4e531e](https://github.com/marcel-breuer/fidus/commit/b4e531e9f64972b8e98d1fb95ab3f3724fab1f4b)), closes [#165](https://github.com/marcel-breuer/fidus/issues/165)
+
 ## [1.6.3](https://github.com/marcel-breuer/fidus/compare/v1.6.2...v1.6.3) (2026-12-27)
 
 
